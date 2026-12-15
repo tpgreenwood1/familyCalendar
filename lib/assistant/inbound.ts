@@ -7,6 +7,7 @@ import { interpretMessage, loadAssistantContext, type ConversationTurn } from "@
 import { MUTATING_TOOLS, type ToolCall } from "@/lib/assistant/tools";
 import { resolveToolCall, type Proposal } from "@/lib/assistant/resolve";
 import { UserFacingError } from "@/lib/assistant/ops";
+import { checkRateLimit } from "@/lib/assistant/rateLimit";
 import {
   claimUndo,
   confirmationText,
@@ -44,6 +45,15 @@ export function classifyText(text: string): "yes" | "no" | "undo" | "other" {
 export async function handleInbound(sender: AllowedSender, message: InboundMessage): Promise<void> {
   const reply = (text: string) => sendText(sender.waId, text);
   try {
+    const rate = await checkRateLimit(sender.waId);
+    if (rate !== "ok") {
+      logEvent("assistant.rate_limited", { from: maskWaId(sender.waId) });
+      if (rate === "limited_notify") {
+        await reply("You're sending messages faster than I can keep up. Please wait a few minutes and try again.");
+      }
+      return;
+    }
+
     const button = message.buttonId?.match(BUTTON);
     if (button) {
       return await settleAndRun(sender, button[1].toLowerCase() === "confirm" ? "yes" : "no", button[2]);

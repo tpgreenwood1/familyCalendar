@@ -19,6 +19,8 @@ import { logError, logEvent, maskWaId } from "@/lib/log";
 export const DIGEST_WINDOW = { start: 7 * 60, end: 10 * 60 }; // 07:00-10:00 local
 export const EVENING_WINDOW = { start: 19 * 60 + 30, end: 22 * 60 }; // 19:30-22:00 local
 
+export const LAST_TICK_KEY = "assistant.last_tick_at";
+
 export type ReminderKind = "digest_am" | "eve_before" | `lead_${number}`;
 
 export function defaultLeadMinutes(): number {
@@ -175,6 +177,15 @@ export async function runTick(options: TickOptions = {}): Promise<TickStats> {
       logError("reminder.family_failed", error, { familyGroupId: family.id });
     }
   }
+
+  // Heartbeat for GET /api/health, so a stopped scheduler Worker is noticed.
+  await prisma.appConfig
+    .upsert({
+      where: { key: LAST_TICK_KEY },
+      create: { key: LAST_TICK_KEY, value: now.toISOString() },
+      update: { value: now.toISOString() },
+    })
+    .catch((error) => logError("reminder.heartbeat_failed", error));
 
   logEvent("reminder.tick", { ...stats, families: families.length, only: options.only ?? "all" });
   return stats;

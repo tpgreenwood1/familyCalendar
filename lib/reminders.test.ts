@@ -45,6 +45,7 @@ vi.mock("@/lib/prisma", () => ({
       },
       deleteMany: async () => {},
     },
+    appConfig: { upsert: async () => {} },
     announcement: { create: async ({ data }: { data: { text: string } }) => announcements.push(data) },
   },
 }));

@@ -235,3 +235,12 @@ describe("confirmation", () => {
     expect(classifyText("yes cancel swimming")).toBe("other");
   });
 });
+
+describe("rate limit", async () => {
+  const { decideRate } = await import("@/lib/assistant/rateLimit");
+  it("notifies once, then drops silently", () => {
+    expect(decideRate(20, 20)).toBe("ok");
+    expect(decideRate(21, 20)).toBe("limited_notify");
+    expect(decideRate(22, 20)).toBe("limited_silent");
+  });
+});
