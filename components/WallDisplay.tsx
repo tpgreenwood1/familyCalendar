@@ -23,6 +23,7 @@ import SpecialOccasionList, {
 } from "@/components/SpecialOccasionList";
 import PhotoScreensaver from "@/components/PhotoScreensaver";
 import FuturePlaceholderTiles from "@/components/FuturePlaceholderTiles";
+import AnnouncementBanner from "@/components/AnnouncementBanner";
 
 /** How long the wall can sit on a member/shopping focus view with no touch before it
  * snaps back to the overview, per DesignSpec.md §18. */
@@ -140,6 +141,8 @@ export default function WallDisplay({
 
   return (
     <div className="fixed inset-0 flex flex-col overflow-hidden bg-gray-950 text-white">
+      {/* Reminder banner + speech; sits above the photo screensaver (z-50). */}
+      <AnnouncementBanner />
       {/* Wall mode is designed for landscape; nudge the household to rotate otherwise. */}
       <div className="fixed inset-0 z-50 hidden flex-col items-center justify-center gap-4 bg-gray-950 text-center portrait:flex">
         <span className="text-6xl">↻</span>
