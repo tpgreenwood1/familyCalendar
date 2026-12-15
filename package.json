@@ -9,7 +9,8 @@
     "lint": "next lint",
     "test": "vitest run -c vitest.config.ts",
     "test:watch": "vitest -c vitest.config.ts",
-    "test:unit": "vitest run -c vitest.config.ts"
+    "test:unit": "vitest run -c vitest.config.ts",
+    "test:assistant": "vitest run -c vitest.integration.config.ts"
   },
   "prisma": {
     "seed": "ts-node prisma/seed.ts"

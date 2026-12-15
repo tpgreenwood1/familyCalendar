@@ -28,7 +28,7 @@ function toDTO(item: ShoppingItem): ShoppingItemDTO {
 /** V1 is exactly one list per family (§16) -- enforced by ShoppingList.familyGroupId's
  * unique constraint, so this doubles as "find-or-create the family's list" without a
  * race: a concurrent duplicate create just hits the unique constraint and this refetches. */
-async function getOrCreateShoppingList(familyGroupId: number): Promise<{ id: number }> {
+export async function getOrCreateShoppingList(familyGroupId: number): Promise<{ id: number }> {
   const existing = await prisma.shoppingList.findUnique({
     where: { familyGroupId },
     select: { id: true },
