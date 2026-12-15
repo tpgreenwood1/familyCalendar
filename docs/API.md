@@ -236,10 +236,23 @@ Better Auth's own handler (`toNextJsHandler(auth)`) — sign-up, sign-in, sign-o
 endpoints. Not hand-written; see `docs/AUTH.md` for what's configured on the `auth` instance
 (`lib/auth.ts`).
 
+### Family assistant routes
+See `docs/ASSISTANT.md` for behaviour and setup. None of these use a session except the two
+announcement routes.
+- `GET/POST /api/whatsapp/webhook`: Meta verify handshake / signed inbound messages
+  (`X-Hub-Signature-256`, allowlist, dedupe, 200 then background processing).
+- `POST /api/cron/tick`: reminder tick, every 5 min from the Cloudflare Worker
+  (`x-cron-secret`).
+- `GET /api/cron/digest`: daily Vercel Cron safety net for the morning digest
+  (`Authorization: Bearer $CRON_SECRET`).
+- `GET /api/announcements/due`, `POST /api/announcements/[id]/ack`: session required; the
+  wall tablet's banner/speech feed.
+- `GET /api/health`: public DB status; config/scheduler detail with the cron secret.
+
 ## On-demand generation, not cron
 
 Neither `generateChoreOccurrences` nor `generateRoutineOccurrences` has an API route or a
-`vercel.json` cron entry. Both are called on-demand, inside the `GET /api/chores/occurrences`
+`vercel.json` cron entry (the only cron entry is the assistant's digest safety net above). Both are called on-demand, inside the `GET /api/chores/occurrences`
 and `GET /api/routines/occurrences` handlers respectively (via `lib/chores.ts` /
 `lib/routines.ts`), so occurrences for "today" get created the first time anything asks for
 them rather than by a scheduled job. Both are idempotent (a DB unique constraint plus

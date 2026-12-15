@@ -48,9 +48,10 @@ page is a "Coming soon" placeholder for future general app settings.
 - **Adult-membership management** — removing or editing another adult's `FamilyMember` card
   (§34's "manage adult membership"). Currently an adult can only edit their own card; removing
   any adult is a hard 403 at `DELETE /api/family-members/[id]`.
-- **Per-occurrence recurrence editing** (§10.5) — editing or deleting one instance of a
-  recurring `CalendarEvent` always applies to the whole series; no exception/exclusion model
-  exists yet.
+- **Per-occurrence recurrence editing** (§10.5) — in the web UI, editing or deleting one
+  instance of a recurring `CalendarEvent` still applies to the whole series. The WhatsApp
+  assistant (`docs/ASSISTANT.md`) added the data-model half: `excludedStarts` (cancel one
+  occurrence) and occurrence moves as one-off copies; the web editor doesn't expose them yet.
 - **Calendar integrations** (Google/Apple/Outlook, §29) — architected for (a `CalendarEvent`
   belongs to the family, not any external system) but not implemented.
 - **Routines' alternative holiday schedule** (§15.4's second option) — only the "disable"
@@ -63,6 +64,12 @@ page is a "Coming soon" placeholder for future general app settings.
   `updateRoutine` diff/reorder existing `RoutineItem` rows in place (preserving their ids, so
   today's `RoutineItemCompletion` ticks survive the edit) and give `RoutineModal` a way to move
   an item up/down or drop it at a position.
+
+## Family assistant (WhatsApp + reminders)
+
+Built from a separate build spec, all five steps done — see `docs/ASSISTANT.md`. That spec
+deliberately brings WhatsApp messaging, reminder notifications and an LLM into scope for the
+two parents, overriding those items in the list below for this feature only.
 
 ## Explicitly out of scope (§29/§30)
 

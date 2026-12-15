@@ -149,6 +149,14 @@ deleted first via Vercel Blob's `del()` (`lib/photos.ts`), since Postgres cascad
 reach external storage. No thumbnailing/resizing pipeline in V1 — Blob serves the original
 file directly.
 
+## Family assistant tables
+
+`allowed_senders`, `wa_messages`, `pending_actions`, `kit_rules`, `reminder_log`,
+`announcements`, `action_audit` (snake_case via `@@map`, per the assistant build spec) plus
+`CalendarEvent.cancelledAt` / `excludedStarts` / `kitSuggestion`. `listFamilyEventsInRange`
+(`lib/calendar.ts`) filters cancelled events and `expandOccurrences` skips excluded
+occurrence starts, so every reader honours them. See `docs/ASSISTANT.md`.
+
 ## Family isolation
 
 There is no database-level tenant isolation (no RLS, no per-family schema) — every query that
