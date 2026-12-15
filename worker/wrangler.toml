@@ -1,0 +1,12 @@
+name = "family-calendar-scheduler"
+main = "index.js"
+compatibility_date = "2026-12-01"
+
+[triggers]
+crons = ["*/5 * * * *"]
+
+[vars]
+# Production domain of the Next.js app (not a preview URL, not behind deployment protection).
+APP_URL = "https://your-app.vercel.app"
+
+# CRON_SECRET is a secret, not a var: `npx wrangler secret put CRON_SECRET`
