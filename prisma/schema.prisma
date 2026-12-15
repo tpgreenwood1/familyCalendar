@@ -15,37 +15,39 @@ model AppConfig {
 }
 
 model FamilyGroup {
-  id                 Int                 @id @default(autoincrement())
-  name               String
-  timezone           String              @default("Europe/London")
+  id                         Int                 @id @default(autoincrement())
+  name                       String
+  timezone                   String              @default("Europe/London")
   /// Simple household-wide holiday toggle (DesignSpec.md §15.4). V1 only supports the
   /// "disable" behaviour: RoutineSchedule.activeDuringHoliday decides which routines still
   /// generate occurrences while this is on -- see generateRoutineOccurrences in lib/routines.ts.
-  holidayMode        Boolean             @default(false)
+  holidayMode                Boolean             @default(false)
   /// Photo Screensaver settings (DesignSpec.md §16B/§42B) -- flat fields on FamilyGroup,
   /// same shape as holidayMode above, rather than a separate settings table.
-  screensaverEnabled Boolean             @default(false)
+  screensaverEnabled         Boolean             @default(false)
   /// @unique because exactly one FamilyGroup can ever select a given PhotoAlbum (albums are
   /// already family-scoped) -- onDelete: SetNull means deleting the selected album clears
   /// this rather than leaving a dangling reference; lib/photos.ts#deleteAlbum additionally
   /// flips screensaverEnabled back to false in that case.
-  screensaverAlbumId Int?                @unique
-  screensaverAlbum   PhotoAlbum?         @relation("ScreensaverAlbum", fields: [screensaverAlbumId], references: [id], onDelete: SetNull)
-  screensaverIntervalSeconds Int         @default(10)
-  screensaverIdleSeconds     Int         @default(300)
-  createdAt          DateTime            @default(now())
-  legacyUsers        LegacyUser[]
-  familyMembers      FamilyMember[]
-  familyMemberships  FamilyMembership[]
-  invitations        Invitation[]
-  calendarEvents     CalendarEvent[]
-  chores             Chore[]
-  choreOccurrences   ChoreOccurrence[]
-  routines           Routine[]
-  routineOccurrences RoutineOccurrence[]
-  shoppingList       ShoppingList?
-  specialOccasions   SpecialOccasion[]
-  photoAlbums        PhotoAlbum[]        @relation("FamilyPhotoAlbums")
+  screensaverAlbumId         Int?                @unique
+  screensaverAlbum           PhotoAlbum?         @relation("ScreensaverAlbum", fields: [screensaverAlbumId], references: [id], onDelete: SetNull)
+  screensaverIntervalSeconds Int                 @default(10)
+  screensaverIdleSeconds     Int                 @default(300)
+  createdAt                  DateTime            @default(now())
+  legacyUsers                LegacyUser[]
+  familyMembers              FamilyMember[]
+  familyMemberships          FamilyMembership[]
+  invitations                Invitation[]
+  calendarEvents             CalendarEvent[]
+  chores                     Chore[]
+  choreOccurrences           ChoreOccurrence[]
+  routines                   Routine[]
+  routineOccurrences         RoutineOccurrence[]
+  shoppingList               ShoppingList?
+  specialOccasions           SpecialOccasion[]
+  photoAlbums                PhotoAlbum[]        @relation("FamilyPhotoAlbums")
+  allowedSenders             AllowedSender[]
+  announcements              Announcement[]
 }
 
 /// Pre-Better-Auth NextAuth user table (DesignSpec.md §6.1 migration step 2/3).
@@ -248,6 +250,16 @@ model CalendarEvent {
   endAt           DateTime
   allDay          Boolean            @default(false)
   rrule           String?
+  /// Soft-cancel of the whole event/series (WhatsApp assistant, docs/ASSISTANT.md) -- kept
+  /// as a timestamp rather than a hard delete so "undo" can restore it. Cancelled events are
+  /// filtered out of every read in lib/calendar.ts#listEventsInRange.
+  cancelledAt     DateTime?
+  /// Start instants (UTC) of individual occurrences of a recurring series that were
+  /// cancelled -- an RFC5545 EXDATE equivalent, honoured by lib/recurrence.ts#expandOccurrences.
+  excludedStarts  DateTime[]         @default([])
+  /// Cached LLM "what to bring" line for reminders when no KitRule matches ("" = asked,
+  /// nothing to bring) -- see lib/assistant/kit.ts.
+  kitSuggestion   String?
   createdAt       DateTime           @default(now())
   updatedAt       DateTime           @updatedAt
   familyGroupId   Int
@@ -516,12 +528,12 @@ model SpecialOccasion {
 /// rows and (via onDelete: SetNull on FamilyGroup.screensaverAlbum) clears the screensaver
 /// selection if this was the chosen album.
 model PhotoAlbum {
-  id            Int         @id @default(autoincrement())
-  name          String
-  familyGroupId Int
-  familyGroup   FamilyGroup @relation("FamilyPhotoAlbums", fields: [familyGroupId], references: [id], onDelete: Cascade)
-  createdAt     DateTime    @default(now())
-  photos        Photo[]
+  id             Int          @id @default(autoincrement())
+  name           String
+  familyGroupId  Int
+  familyGroup    FamilyGroup  @relation("FamilyPhotoAlbums", fields: [familyGroupId], references: [id], onDelete: Cascade)
+  createdAt      DateTime     @default(now())
+  photos         Photo[]
   screensaverFor FamilyGroup? @relation("ScreensaverAlbum")
 
   @@unique([familyGroupId, name])
@@ -543,4 +555,111 @@ model Photo {
   createdAt    DateTime   @default(now())
 
   @@index([albumId])
+}
+
+// ---------------------------------------------------------------------------------------
+// Family assistant: reminders + WhatsApp inbox (docs/ASSISTANT.md). Table names follow the
+// build spec's snake_case names via @@map; columns adapted to this schema (int family ids).
+// ---------------------------------------------------------------------------------------
+
+/// Pilot allowlist: only these WhatsApp ids (international number, digits only, e.g.
+/// "447700900123") are answered. Messages from anyone else are logged (no body) and dropped.
+model AllowedSender {
+  waId          String      @id @map("wa_id")
+  name          String
+  role          String      @default("parent")
+  familyGroupId Int         @map("family_group_id")
+  familyGroup   FamilyGroup @relation(fields: [familyGroupId], references: [id], onDelete: Cascade)
+  /// The Better Auth user this parent signs in as -- used as CalendarEvent.createdBy for
+  /// events added over WhatsApp. Falls back to any adult in the family when null.
+  userId        String?     @map("user_id")
+  createdAt     DateTime    @default(now()) @map("created_at")
+
+  @@index([familyGroupId])
+  @@map("allowed_senders")
+}
+
+/// Every inbound/outbound WhatsApp message. `id` is the WhatsApp message id (wamid), so the
+/// primary key doubles as the webhook dedupe guard against Meta's retries.
+model WaMessage {
+  id        String   @id
+  waId      String   @map("wa_id")
+  direction String // in | out
+  body      String?
+  raw       Json?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([waId, direction, createdAt])
+  @@map("wa_messages")
+}
+
+/// A validated, fully-resolved set of changes awaiting the parent's Yes/No (CONFIRM_MODE).
+model PendingAction {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  waId          String   @map("wa_id")
+  familyGroupId Int      @map("family_group_id")
+  summary       String
+  action        Json
+  status        String   @default("pending") // pending | confirmed | cancelled | expired
+  expiresAt     DateTime @map("expires_at")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@index([waId, status, createdAt])
+  @@map("pending_actions")
+}
+
+/// Deterministic "what to bring" lines, matched case-insensitively as a whole word/phrase
+/// against event titles. `leadMinutes` overrides the default lead reminder for events of
+/// this "type" (0 disables the lead reminder for them).
+model KitRule {
+  id          Int      @id @default(autoincrement())
+  match       String
+  items       String[]
+  leadMinutes Int?     @map("lead_minutes")
+
+  @@map("kit_rules")
+}
+
+/// Idempotency for reminders: a row is claimed *before* sending, so two overlapping ticks
+/// can never both send the same reminder on the same channel.
+model ReminderLog {
+  eventId String   @map("event_id") // occurrence key, or digest:<family>:<date>
+  kind    String // digest_am | eve_before | lead_<minutes>
+  channel String // tablet | wa:<wa_id>
+  sentAt  DateTime @default(now()) @map("sent_at")
+
+  @@id([eventId, kind, channel])
+  @@map("reminder_log")
+}
+
+/// Feeds the wall tablet: shown as a banner and spoken once due, until acked by a tap.
+model Announcement {
+  id            String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  familyGroupId Int         @map("family_group_id")
+  familyGroup   FamilyGroup @relation(fields: [familyGroupId], references: [id], onDelete: Cascade)
+  text          String
+  speakAt       DateTime    @map("speak_at")
+  ackedAt       DateTime?   @map("acked_at")
+  createdAt     DateTime    @default(now()) @map("created_at")
+
+  @@index([familyGroupId, ackedAt, speakAt])
+  @@map("announcements")
+}
+
+/// Every change the assistant executes. `inverse` is the operation that reverses it (for
+/// "undo"); `batchId` groups the operations confirmed together, which undo reverses as one.
+model ActionAudit {
+  id            Int       @id @default(autoincrement())
+  waId          String?   @map("wa_id")
+  familyGroupId Int?      @map("family_group_id")
+  batchId       String?   @map("batch_id")
+  tool          String
+  args          Json?
+  result        Json?
+  inverse       Json?
+  undoneAt      DateTime? @map("undone_at")
+  at            DateTime  @default(now())
+
+  @@index([waId, at])
+  @@map("action_audit")
 }
