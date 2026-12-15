@@ -222,6 +222,17 @@ none of its Google Photos/R2/idle-gallery design applies anymore.
   (`FamilyCalendarTitle`, `InviteCodeCard`, `FamilyMemberManager`) moved off the home page onto
   a new `/family` page; a new `/settings` page is a "Coming soon" placeholder reserved for
   future general app settings (distinct from `/family`'s household/member management).
+- Family assistant (separate build spec, not a `DesignSpec.md` phase) — WhatsApp inbox +
+  reminders + wall-tablet announcements; full design, setup and limitations in
+  `docs/ASSISTANT.md`. Reminders run from a Cloudflare Worker (`worker/`) calling
+  `POST /api/cron/tick` every 5 min (Vercel Hobby cron is daily-only, kept as a digest safety
+  net); `reminder_log` rows are claimed *before* sending so overlapping ticks never double-send.
+  Inbound messages are LLM tool calls that are resolved against the DB into ops (`lib/assistant/
+  resolve.ts`) — the confirmation text is built from the ops, never the model's wording — and
+  executed with an inverse stored per `action_audit` row for undo. `CalendarEvent` gained
+  `cancelledAt` (soft cancel) and `excludedStarts` (per-occurrence cancel), honoured centrally by
+  `listFamilyEventsInRange`/`expandOccurrences`. Next.js 14 has no `after()`, so
+  `lib/background.ts` uses `@vercel/functions`' `waitUntil`.
 
 **Not built yet:** Adult-membership management (removing another adult from the family).
 Calendar has no calendar-integration sync (Google/Apple) and no per-occurrence recurrence
@@ -259,6 +270,7 @@ npm run build        # next build (Vercel prepends `npx prisma generate`)
 npm run lint         # next lint (eslint-config-next)
 npm test             # vitest run -- unit tests (lib/*.test.ts)
 npm run test:watch   # vitest, watch mode
+npm run test:assistant  # live-LLM eval for the WhatsApp assistant (needs ANTHROPIC_API_KEY)
 npx prisma db seed   # runs prisma/seed.ts via ts-node (upserts app_label)
 ```
 
@@ -307,6 +319,9 @@ prefer updating those over expanding this file's "Architecture notes" section fu
 Local `.env` needs `DATABASE_URL`, `DIRECT_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL` (see
 `.env.example`). The design spec lists many more vars for later-phase features (calendar
 integrations, etc.) — only add/require them when building the corresponding feature.
+
+The WhatsApp assistant/reminders need the `WA_*`, `ANTHROPIC_API_KEY`, `LLM_MODEL`, `CRON_SECRET`
+and `CONFIRM_MODE` vars — see `.env.example` and `docs/ASSISTANT.md`.
 
 `ALLOWED_SIGNUP_EMAILS` (comma-separated, case-insensitive) is a dev-phase safeguard, not a
 design-spec feature — see `docs/AUTH.md` "Sign-up gate (dev phase)". Unset/empty blocks all

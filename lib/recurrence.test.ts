@@ -222,3 +222,23 @@ describe("expandOccurrences", () => {
     }
   });
 });
+
+describe("expandOccurrences with excludedStarts", () => {
+  it("skips an individually cancelled occurrence of a weekly series", () => {
+    const tz = "Europe/London";
+    const startAt = new Date("2026-12-03T16:00:00Z"); // Thursdays 16:00 GMT
+    const event = {
+      startAt,
+      endAt: new Date("2026-12-03T17:00:00Z"),
+      rrule: "FREQ=WEEKLY;BYDAY=TH",
+      excludedStarts: [new Date("2026-12-17T16:00:00Z")],
+    };
+    const occ = expandOccurrences(event, new Date("2026-12-01T00:00:00Z"), new Date("2026-12-31T23:59:59Z"), tz);
+    expect(occ.map((o) => o.startAt.toISOString())).toEqual([
+      "2026-12-03T16:00:00.000Z",
+      "2026-12-10T16:00:00.000Z",
+      "2026-12-24T16:00:00.000Z",
+      "2026-12-31T16:00:00.000Z",
+    ]);
+  });
+});

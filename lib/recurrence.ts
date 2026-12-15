@@ -63,12 +63,15 @@ function overlaps(startA: Date, endA: Date, startB: Date, endB: Date): boolean {
 }
 
 export function expandOccurrences(
-  event: { startAt: Date; endAt: Date; rrule: string | null },
+  event: { startAt: Date; endAt: Date; rrule: string | null; excludedStarts?: Date[] },
   rangeStart: Date,
   rangeEnd: Date,
   timezone: string
 ): Occurrence[] {
   const durationMs = event.endAt.getTime() - event.startAt.getTime();
+  // EXDATE equivalent: occurrences cancelled individually (e.g. "swimming cancelled this
+  // week" over WhatsApp), keyed by their exact start instant.
+  const excluded = new Set((event.excludedStarts ?? []).map((d) => d.getTime()));
 
   if (!event.rrule) {
     return overlaps(event.startAt, event.endAt, rangeStart, rangeEnd)
@@ -106,7 +109,11 @@ export function expandOccurrences(
 
     const occStart = cursor.toJSDate();
     const occEnd = new Date(occStart.getTime() + durationMs);
-    if (occStart >= event.startAt && overlaps(occStart, occEnd, rangeStart, rangeEnd)) {
+    if (
+      occStart >= event.startAt &&
+      !excluded.has(occStart.getTime()) &&
+      overlaps(occStart, occEnd, rangeStart, rangeEnd)
+    ) {
       occurrences.push({ startAt: occStart, endAt: occEnd });
     }
     cursor = cursor.plus({ [unit]: 1 });

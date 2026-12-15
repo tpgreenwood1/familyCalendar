@@ -92,11 +92,23 @@ export async function listEventsInRange(
   rangeStart: Date,
   rangeEnd: Date
 ): Promise<CalendarOccurrence[]> {
-  const timezone = await getFamilyTimezone(ctx.familyGroupId);
+  return listFamilyEventsInRange(ctx.familyGroupId, rangeStart, rangeEnd);
+}
+
+/** Same as listEventsInRange, keyed by family only -- for server-side jobs (reminder tick,
+ * WhatsApp assistant) that act for a family rather than a signed-in user. Cancelled
+ * events/occurrences are excluded here, so every view and reminder skips them. */
+export async function listFamilyEventsInRange(
+  familyGroupId: number,
+  rangeStart: Date,
+  rangeEnd: Date
+): Promise<CalendarOccurrence[]> {
+  const timezone = await getFamilyTimezone(familyGroupId);
 
   const events = await prisma.calendarEvent.findMany({
     where: {
-      familyGroupId: ctx.familyGroupId,
+      familyGroupId,
+      cancelledAt: null,
       startAt: { lte: rangeEnd },
       OR: [{ endAt: { gte: rangeStart } }, { rrule: { not: null } }],
     },

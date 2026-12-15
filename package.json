@@ -9,16 +9,19 @@
     "lint": "next lint",
     "test": "vitest run -c vitest.config.ts",
     "test:watch": "vitest -c vitest.config.ts",
-    "test:unit": "vitest run -c vitest.config.ts"
+    "test:unit": "vitest run -c vitest.config.ts",
+    "test:assistant": "vitest run -c vitest.integration.config.ts"
   },
   "prisma": {
     "seed": "ts-node prisma/seed.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.21.0",
     "@prisma/client": "^5",
     "@tanstack/react-query": "^5.102.8",
     "@types/luxon": "^3.7.5",
     "@vercel/blob": "^2.8.0",
+    "@vercel/functions": "^4.0.1",
     "bcryptjs": "^3.0.3",
     "better-auth": "^1.7.2",
     "luxon": "^3.7.2",
