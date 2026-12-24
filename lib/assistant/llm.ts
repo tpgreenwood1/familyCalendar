@@ -1,11 +1,14 @@
 import OpenAI from "openai";
 
 /**
- * Shared OpenAI client for the assistant (Chat Completions with function tools). LLM_MODEL
- * defaults to a small, cheap model -- interpreting a one-line family message doesn't need
- * a frontier model, and every inbound message pays for one call.
+ * Shared OpenAI client for the assistant (Chat Completions with function tools).
+ * LLM_MODEL defaults to gpt-5.4: in the live eval (npm run test:assistant) gpt-5.4-mini
+ * guessed between ambiguous events ("piano is cancelled this week" with two different piano
+ * events) or returned nothing, while gpt-5.4 asked which one every time. Mini models can't
+ * reason alongside function tools in Chat Completions, which is likely why. Family message
+ * volume is tiny, so the larger model costs pennies.
  */
-export const DEFAULT_LLM_MODEL = "gpt-5.4-mini";
+export const DEFAULT_LLM_MODEL = "gpt-5.4";
 
 let client: OpenAI | null = null;
 
@@ -24,8 +27,9 @@ export function getLlmModel(): string {
   return process.env.LLM_MODEL || DEFAULT_LLM_MODEL;
 }
 
-/** Optional LLM_REASONING_EFFORT for reasoning models (e.g. "minimal" | "low" | "medium");
- * unset leaves the model's default. Not every model accepts it. */
+/** Optional LLM_REASONING_EFFORT, used only for plain-text calls (completeText): with function
+ * tools, Chat Completions rejects reasoning_effort on some models (400), so the main
+ * interpreter call never sends it. */
 export function getReasoningEffort(): OpenAI.ReasoningEffort | undefined {
   return (process.env.LLM_REASONING_EFFORT as OpenAI.ReasoningEffort | undefined) || undefined;
 }

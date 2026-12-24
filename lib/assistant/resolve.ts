@@ -16,7 +16,12 @@ import { formatDay, formatDayTime, UserFacingError, type Op } from "@/lib/assist
 export type Proposal = { op: Op; summary: string };
 export type Resolution = { proposals: Proposal[]; notes: string[] };
 
-type ResolveEnv = { ctx: FamilyContext; timezone: string; now: Date };
+/** senderName: the parent's allowlist name; "me"/"I"/that name resolve to their own roster
+ * card (the FamilyMember linked to ctx.user), whatever that card is called (e.g. "Dad"). */
+type ResolveEnv = { ctx: FamilyContext; timezone: string; now: Date; senderName?: string };
+
+/** Longest multi-day all-day event the assistant will add in one go. */
+const MAX_MULTI_DAY = 31;
 
 function localDateTime(date: string, time: string, timezone: string): DateTime {
   const dt = DateTime.fromISO(`${date}T${time}`, { zone: timezone });
@@ -82,8 +87,18 @@ function participantsSuffix(event: LoadedEvent): string {
 async function resolveAddEvent(env: ResolveEnv, input: ToolInput<"add_event">): Promise<Resolution> {
   const { timezone } = env;
   const allDay = !input.start_time;
+  if (input.end_date && !allDay) {
+    throw new UserFacingError("I can only add events spanning several days as all-day events. Should it be all day?");
+  }
   const start = allDay ? localDay(input.date, timezone) : localDateTime(input.date, input.start_time!, timezone);
-  const end = allDay ? start.plus({ days: 1 }) : start.plus({ minutes: input.duration_minutes ?? 60 });
+  // All-day events end at midnight after their last day, the same as the web editor
+  // (lib/calendar.ts#createCalendarEvent).
+  const lastDay = input.end_date ? localDay(input.end_date, timezone) : start;
+  if (lastDay < start) throw new UserFacingError("The end date is before the start date. Which dates did you mean?");
+  if (lastDay.diff(start, "days").days >= MAX_MULTI_DAY) {
+    throw new UserFacingError(`That's more than ${MAX_MULTI_DAY} days. Please add it from the calendar instead.`);
+  }
+  const end = allDay ? lastDay.plus({ days: 1 }) : start.plus({ minutes: input.duration_minutes ?? 60 });
 
   const cutoff = allDay ? DateTime.fromJSDate(env.now, { zone: timezone }).startOf("day") : DateTime.fromJSDate(env.now);
   if (start < cutoff) {
@@ -93,13 +108,16 @@ async function resolveAddEvent(env: ResolveEnv, input: ToolInput<"add_event">): 
   const members = await prisma.familyMember.findMany({
     where: { familyGroupId: env.ctx.familyGroupId, active: true },
   });
+  const self = members.find((m) => m.linkedUserId === env.ctx.user.id) ?? null;
+  const selfNames = new Set(["me", "myself", "i", env.senderName?.trim().toLowerCase()].filter(Boolean));
   const participantIds: number[] = [];
   const names: string[] = [];
   for (const raw of input.participant_names ?? []) {
     const wanted = raw.trim().toLowerCase();
     const member =
       members.find((m) => m.name.toLowerCase() === wanted) ??
-      members.find((m) => m.name.toLowerCase().split(/\s+/)[0] === wanted);
+      members.find((m) => m.name.toLowerCase().split(/\s+/)[0] === wanted) ??
+      (selfNames.has(wanted) ? self : undefined);
     if (!member) throw new UserFacingError(`I don't know who "${raw}" is in the family.`);
     if (!participantIds.includes(member.id)) {
       participantIds.push(member.id);
@@ -108,7 +126,11 @@ async function resolveAddEvent(env: ResolveEnv, input: ToolInput<"add_event">): 
   }
 
   const title = input.title.trim();
-  const when = allDay ? `${start.toFormat("ccc d LLL")} (all day)` : start.toFormat("ccc d LLL 'at' HH:mm");
+  const when = !allDay
+    ? start.toFormat("ccc d LLL 'at' HH:mm")
+    : lastDay > start
+      ? `${start.toFormat("ccc d LLL")} to ${lastDay.toFormat("ccc d LLL")} (all day)`
+      : `${start.toFormat("ccc d LLL")} (all day)`;
   return {
     proposals: [
       {
@@ -121,7 +143,7 @@ async function resolveAddEvent(env: ResolveEnv, input: ToolInput<"add_event">): 
           participantIds,
           location: input.location?.trim() || null,
         },
-        summary: `Add ${title}${names.length ? ` (${names.join(", ")})` : ""} on ${when}`,
+        summary: `Add ${title}${names.length ? ` (${names.join(", ")})` : ""} ${lastDay > start ? "from" : "on"} ${when}`,
       },
     ],
     notes: [],

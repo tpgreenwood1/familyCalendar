@@ -75,7 +75,12 @@ for 12 hours stop showing.
 3. Processing order (`lib/assistant/inbound.ts`): rate limit → Yes/No (button, or typed
    `yes`/`y`/`no`, which settle the sender's latest pending action) → `undo` → LLM.
 4. **LLM** (`interpret.ts`, `llm.ts`): OpenAI Chat Completions with function tools, `LLM_MODEL`
-   (default `gpt-5.4-mini`; optional `LLM_REASONING_EFFORT`), one call per message.
+   (default `gpt-5.4`; `gpt-5.4-mini` guessed between ambiguous events in the live eval),
+   one call per message. If the model proposes cancelling or moving two *different* events with
+   the same title in one message (and the parent didn't say "both"/"all"), the bot asks which
+   one instead (`lib/assistant/ambiguity.ts`), whatever the model did. Multi-day all-day events
+   use `add_event`'s `end_date`. "Me", "I" and the sender's allowlist name map to the roster card
+   linked to their login (e.g. "Dad").
    The system prompt carries today's London date and time, the parents' names, family
    members, the next 21 days of events (id, title, start, repeat, participants) and the
    shopping list. The parent's text is wrapped as untrusted `<message>` input, and the last

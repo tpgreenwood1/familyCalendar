@@ -8,6 +8,7 @@ import { MUTATING_TOOLS, type ToolCall } from "@/lib/assistant/tools";
 import { resolveToolCall, type Proposal } from "@/lib/assistant/resolve";
 import { UserFacingError } from "@/lib/assistant/ops";
 import { checkRateLimit } from "@/lib/assistant/rateLimit";
+import { ambiguousTargetsQuestion } from "@/lib/assistant/ambiguity";
 import {
   claimUndo,
   confirmationText,
@@ -231,6 +232,15 @@ async function interpretAndPropose(sender: AllowedSender, messageId: string, tex
     return;
   }
 
+  // Backstop for the prompt's "never guess between candidates": two different same-named
+  // events in one message means ask, not act on both (lib/assistant/ambiguity.ts).
+  const ambiguity = ambiguousTargetsQuestion(calls, context.events, context.timezone, text);
+  if (ambiguity) {
+    logEvent("assistant.ambiguous_targets", { from: maskWaId(sender.waId) });
+    await reply(ambiguity);
+    return;
+  }
+
   const messages: string[] = [];
   for (const call of calls) {
     if (call.name === "answer_question") messages.push(call.input.answer);
@@ -238,7 +248,12 @@ async function interpretAndPropose(sender: AllowedSender, messageId: string, tex
   }
 
   const proposals: Proposal[] = [];
-  const env = { ctx: await contextForSender(sender), timezone: context.timezone, now: context.now };
+  const env = {
+    ctx: await contextForSender(sender),
+    timezone: context.timezone,
+    now: context.now,
+    senderName: sender.name,
+  };
   for (const call of mutating) {
     const resolution = await resolveToolCall(env, call); // UserFacingError -> reply, no changes
     proposals.push(...resolution.proposals);

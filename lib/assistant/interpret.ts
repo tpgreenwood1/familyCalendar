@@ -3,7 +3,7 @@ import { DateTime } from "luxon";
 import type { AllowedSender } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getFamilyTimezone, listFamilyEventsInRange } from "@/lib/calendar";
-import { getLlmClient, getLlmModel, getReasoningEffort } from "@/lib/assistant/llm";
+import { getLlmClient, getLlmModel } from "@/lib/assistant/llm";
 import { llmTools, parseToolCall, type ToolCall } from "@/lib/assistant/tools";
 
 /**
@@ -16,6 +16,8 @@ export type AssistantContext = {
   now: Date;
   timezone: string;
   senderName: string;
+  /** The sender's own card on the family roster (FamilyMember linked to their login), if any. */
+  senderMember: string | null;
   parentNames: string[];
   members: { name: string; role: string }[];
   events: {
@@ -42,7 +44,7 @@ export async function loadAssistantContext(sender: AllowedSender, now = new Date
   const familyGroupId = sender.familyGroupId;
   const timezone = await getFamilyTimezone(familyGroupId);
   const dayStart = DateTime.fromJSDate(now, { zone: timezone }).startOf("day");
-  const [parents, members, events, list] = await Promise.all([
+  const [parents, members, events, list, self] = await Promise.all([
     prisma.allowedSender.findMany({ where: { familyGroupId }, orderBy: { createdAt: "asc" } }),
     prisma.familyMember.findMany({ where: { familyGroupId, active: true }, orderBy: { createdAt: "asc" } }),
     listFamilyEventsInRange(familyGroupId, dayStart.toJSDate(), dayStart.plus({ days: EVENT_HORIZON_DAYS }).toJSDate()),
@@ -50,12 +52,16 @@ export async function loadAssistantContext(sender: AllowedSender, now = new Date
       where: { familyGroupId },
       include: { items: { where: { checked: false }, orderBy: { createdAt: "asc" } } },
     }),
+    sender.userId
+      ? prisma.familyMember.findFirst({ where: { familyGroupId, linkedUserId: sender.userId, active: true } })
+      : Promise.resolve(null),
   ]);
 
   return {
     now,
     timezone,
     senderName: sender.name,
+    senderMember: self?.name ?? null,
     parentNames: parents.map((p) => p.name),
     members: members.map((m) => ({ name: m.name, role: m.role === "ADULT" ? "adult" : "child" })),
     events: events.map((e) => ({
@@ -77,9 +83,10 @@ How to respond:
 - Always respond by calling tools. For a change, call the matching tool(s); every change is shown to the parent for a Yes/No before it happens, so don't ask "are you sure" yourself.
 - One message may ask for several changes: call one tool per change (at most 5). For anything else, call exactly one of answer_question, ask_clarification or list_shopping.
 - Only use event ids and shopping item ids from the lists below. Never invent ids.
-- Never guess between candidates. Before any cancel or move, count the events in the period mentioned whose title matches. If there is more than one (e.g. two different "Piano" events this week, even with different ids or people), do not cancel or move any of them: call ask_clarification only, listing each candidate with its day, time and who it's for as options. Only act on several events at once if the parent clearly says "all" or "both".
+- Never guess between candidates. Before any cancel or move, count the *different events* (different ids) in the period mentioned whose title matches. Dates of one repeating event share an id and are not separate candidates: pick the date from the parent's words and the weekday table. If more than one different event matches (e.g. two "Piano" events this week with different ids), do not cancel or move any of them: call ask_clarification only, listing each candidate with its day, time and who it's for as options. Only act on several events at once if the parent clearly says "all" or "both".
 - Repeating events: default to scope this_occurrence with that occurrence's date, for both cancel and move. "Cancelled this week", "not on Thursday", "move football to 5pm Saturday" all mean just that one occurrence. Use scope series only when the parent explicitly says it's permanent ("every week from now on", "for good", "all future", "from now on").
 - Resolve relative dates ("tomorrow", "Saturday", "this week" = Monday to Sunday of the current week, "next Tuesday") against today's date below, Europe/London time. A bare weekday ("Tuesday") means the next one after today; if today is that weekday, it means next week's, unless the parent says "today" or "this afternoon/evening".
+- Only add participant_names when the parent says who the event is for ("for Sam", "my dentist"). A household event (visitors, holidays, Christmas) needs no participants.
 - "Out of X", "we need X", "get X" mean add X to the shopping list. Use a short capitalised item name ("Bread", "Eggs").
 - To answer questions ("what's on tomorrow?", "what's on the list?") use answer_question with a brief, friendly answer in UK English, using 24-hour times. Use list_shopping for a plain list.
 - If something is outside what the tools can do, or the request is unclear, say so briefly with answer_question.
@@ -115,7 +122,11 @@ function describeContext(ctx: AssistantContext): string {
 
   return `Now: ${local.toFormat("cccc d LLLL yyyy, HH:mm")} (Europe/London). Today is ${local.toISODate()}, tomorrow is ${local.plus({ days: 1 }).toISODate()}.
 A bare weekday name means: ${weekdayDates(ctx.now, ctx.timezone).join(", ")}. Use these dates exactly; "today" means ${local.toISODate()}.
-You are talking to: ${ctx.senderName} (parent). Parents: ${ctx.parentNames.join(", ")}.
+You are talking to: ${ctx.senderName} (parent)${
+    ctx.senderMember
+      ? `, who is "${ctx.senderMember}" on the family roster. "Me", "I", "my" and "${ctx.senderName}" mean ${ctx.senderMember}: use "${ctx.senderMember}" in participant_names`
+      : ""
+  }. Parents: ${ctx.parentNames.join(", ")}.
 Family members: ${ctx.members.map((m) => `${m.name} (${m.role})`).join(", ") || "(none)"}.
 
 Calendar, next ${EVENT_HORIZON_DAYS} days (each occurrence of a repeating event is listed separately, sharing its id):
@@ -158,9 +169,9 @@ export async function interpretMessage(
 ): Promise<Interpretation> {
   const response = await getLlmClient().chat.completions.create({
     model: getLlmModel(),
-    // Room for a reasoning model's hidden reasoning tokens as well as the tool calls.
+    // Room for a reasoning model's hidden reasoning tokens as well as the tool calls. No
+    // reasoning_effort: with function tools some models reject it (see lib/assistant/llm.ts).
     max_completion_tokens: 8000,
-    reasoning_effort: getReasoningEffort(),
     messages: [
       // Stable instructions first (cacheable prefix); the per-message context second.
       { role: "system", content: INSTRUCTIONS },

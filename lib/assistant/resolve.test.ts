@@ -52,7 +52,14 @@ vi.mock("@/lib/prisma", () => ({
     calendarEvent: {
       findFirst: async ({ where }: { where: { id: number } }) => events.find((e) => e.id === where.id) ?? null,
     },
-    familyMember: { findMany: async () => [sam, { id: 4, name: "Alex Smith", familyGroupId: 1, active: true }] },
+    familyMember: {
+      findMany: async () => [
+        sam,
+        { id: 4, name: "Alex Smith", familyGroupId: 1, active: true },
+        // The sender's own roster card: linked to env.ctx.user, named differently from them.
+        { id: 5, name: "Dad", familyGroupId: 1, active: true, linkedUserId: "u1" },
+      ],
+    },
     shoppingItem: { findMany: async () => shopping },
   },
 }));
@@ -61,6 +68,7 @@ const env = {
   ctx: { user: { id: "u1", email: "a@example.com", name: "Alex" }, familyGroupId: 1 },
   timezone: "Europe/London",
   now: new Date("2026-12-15T09:00:00Z"), // Tue 15 Dec 2026
+  senderName: "Tom",
 };
 
 async function resolve(name: string, input: unknown) {
@@ -162,6 +170,42 @@ describe("resolveToolCall (acceptance cases, deterministic part)", () => {
     await expect(
       resolve("add_event", { title: "Haircut", date: "2026-12-22", participant_names: ["Zed"] })
     ).rejects.toThrow('I don\'t know who "Zed" is in the family.');
+  });
+
+  it("maps 'me' and the sender's own name to their roster card", async () => {
+    for (const who of ["Tom", "me", "Dad"]) {
+      const r = await resolve("add_event", { title: "Dentist", date: "2026-12-22", start_time: "09:00", participant_names: [who] });
+      expect(r.proposals[0].op).toMatchObject({ participantIds: [5] });
+      expect(r.proposals[0].summary).toBe("Add Dentist (Dad) on Tue 22 Dec at 09:00");
+    }
+  });
+
+  it("adds a multi-day all-day event, ending at midnight after the last day", async () => {
+    const r = await resolve("add_event", { title: "Christmas with the Sowdens", date: "2026-12-24", end_date: "2026-12-27" });
+    expect(r.proposals[0]).toEqual({
+      op: {
+        type: "add_event",
+        title: "Christmas with the Sowdens",
+        startAt: "2026-12-24T00:00:00.000Z",
+        endAt: "2026-12-28T00:00:00.000Z",
+        allDay: true,
+        participantIds: [],
+        location: null,
+      },
+      summary: "Add Christmas with the Sowdens from Thu 24 Dec to Sun 27 Dec (all day)",
+    });
+  });
+
+  it("rejects bad multi-day ranges", async () => {
+    await expect(
+      resolve("add_event", { title: "X", date: "2026-12-24", end_date: "2026-12-20" })
+    ).rejects.toThrow("The end date is before the start date");
+    await expect(
+      resolve("add_event", { title: "X", date: "2026-12-24", start_time: "10:00", end_date: "2026-12-27" })
+    ).rejects.toThrow("all-day");
+    await expect(
+      resolve("add_event", { title: "X", date: "2026-12-24", end_date: "2027-03-01" })
+    ).rejects.toThrow("more than 31 days");
   });
 
   it("rejects adding an event in the past", async () => {

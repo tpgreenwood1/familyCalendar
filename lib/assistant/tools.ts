@@ -21,6 +21,9 @@ export const toolInputSchemas = {
     title: z.string().min(1).max(100).describe("Short event title, e.g. 'Dentist'"),
     date,
     start_time: time.optional().describe("Omit for an all-day event"),
+    end_date: date
+      .optional()
+      .describe("Last day (inclusive) of a multi-day all-day event, e.g. a trip or visit; omit for one day. Not with start_time"),
     duration_minutes: z.number().int().min(5).max(1440).optional().describe("Defaults to 60"),
     participant_names: z
       .array(z.string().min(1).max(50))
@@ -78,7 +81,8 @@ export const MUTATING_TOOLS: ReadonlySet<ToolName> = new Set<ToolName>([
 ]);
 
 const DESCRIPTIONS: Record<ToolName, string> = {
-  add_event: "Add a new one-off calendar event.",
+  add_event:
+    "Add a new one-off calendar event: a timed event (date + start_time), a single all-day event (date only), or a multi-day all-day event (date + end_date, e.g. 'the Smiths are staying 24th to 27th').",
   cancel_event:
     "Cancel one event by id. For a repeating event use scope this_occurrence plus occurrence_date for a single date, or series only when the parent clearly means every future occurrence.",
   move_event: "Move one event (or one occurrence of a repeating event) to a new date and/or start time.",
