@@ -61,9 +61,12 @@ kiosk-label scaffold (`app_label` row only) — nothing in the rewrite reads or 
 ## Todos
 
 **`Todo`** belongs to one `FamilyMember` (`userId` despite the name — predates the
-`FamilyMember` rename). No due date in V1, so "today's todos" everywhere in the app (dashboard,
-wall) really means "incomplete todos." `priority` is a plain boolean flag, no ordering beyond
-it.
+`FamilyMember` rename). `priority` is a plain boolean flag. `dueDate` (nullable, date-only) and
+`shareGroupId` (nullable uuid, indexed) were added by the web-assistant migration
+(`docs/ASSISTANT_WEB.md` §5.4): a to-do for both parents is one row per parent sharing a
+`shareGroupId`, and completing any row completes the group (`lib/todos.ts`). Lists sort by
+priority, then due date, then created date. The dashboard/wall still treat "today's todos" as
+"incomplete todos".
 
 ## Calendar
 
@@ -156,6 +159,28 @@ file directly.
 `CalendarEvent.cancelledAt` / `excludedStarts` / `kitSuggestion`. `listFamilyEventsInRange`
 (`lib/calendar.ts`) filters cancelled events and `expandOccurrences` skips excluded
 occurrence starts, so every reader honours them. See `docs/ASSISTANT.md`.
+`ActionAudit.waId`/`PendingAction.waId` are now the Prisma field `actorKey` (still
+`@map("wa_id")`), holding `447…`, `tg:<id>` or `web:<userId>`. `kit_rules` is superseded by
+`packing_rules` (below) and will be dropped by a follow-up migration.
+
+## Packing and assistant memory tables
+
+Added by `20261224120000_add_packing_and_memory` (not yet applied to production); full models in
+`docs/ASSISTANT_WEB.md` §5, domain logic in `lib/packing.ts` / `lib/assistantMemory.ts`.
+- **`packing_rules`** (`PackingRule`): family-scoped standing rule, `trigger` `EVENT` (match
+  calendar titles by `match_keywords`, whole-word) or `WEEKDAYS` (`days_of_week`, `Date#getDay()`,
+  off in holiday mode unless `active_during_holiday`). `@@unique([familyGroupId, name])`.
+  `reminder_lead_minutes` carries `kit_rules.lead_minutes`. Items in **`packing_rule_items`**
+  (`text`, `kind` `BRING|WEAR|DO`, `order`; edits are a full replace); who it's for in
+  **`packing_rule_members`** (empty = the matched event's participants).
+- **`packing_extras`** (`PackingExtra`): a dated one-off line per member, optional `event_id`
+  for display only (no FK).
+- **`assistant_memories`** (`AssistantMemory`): ≤ 200-char household facts, `category`
+  `PERSON|PLACE|PANTRY|PREFERENCE|GENERAL`, optional `family_member_id` (`SetNull`).
+- Enums `PackingTrigger`, `PackingItemKind`, `AssistantSource` (`MANUAL|ASSISTANT`),
+  `MemoryCategory`. Packing lists themselves are computed on read, never stored.
+- The migration copies each `kit_rules` row into an `EVENT` packing rule (items as `BRING`) for
+  every existing family.
 
 ## Family isolation
 

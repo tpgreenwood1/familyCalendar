@@ -6,6 +6,15 @@ Three capabilities: **reminders** from calendar events to WhatsApp and the wall 
 confirmation, and **pilot controls** (allowlist, confirm mode, audit log, undo). Two
 parents only; kids' numbers, group chats, voice notes and multiple families are out of scope.
 
+> **Extended by `docs/ASSISTANT_WEB.md`** (web assistant, packing lists, assistant memory). Its
+> new tools (`add_todo`, `save_packing_rule`, `delete_packing_rule`, `add_packing_extras`,
+> `remember`, `forget`, plus `repeat`/`repeat_until`/`notes` on `add_event` and `from_recipe` on
+> `add_shopping_items`) work on Telegram/WhatsApp too, with the same Yes/No confirmation and a
+> 5-change cap. `kit_rules` is superseded by the family-scoped `packing_rules` (its rows are
+> copied over by that migration); the kit-line and `kit_rules` references below describe the
+> original build. `ActionAudit.waId`/`PendingAction.waId` are now the Prisma field `actorKey`
+> (same `wa_id` column).
+
 ## What already existed vs. what was added (the plan)
 
 Inspected before building:
@@ -50,7 +59,7 @@ window, and the approved template outside it (`lib/whatsapp.ts#sendReminder`). C
 events and excluded occurrences are filtered in `listFamilyEventsInRange`, so reminders and
 every calendar view skip them.
 
-**Kit lines** (`lib/assistant/kit.ts`): the first `kit_rules` row whose `match` appears in
+**Kit lines** (`lib/assistant/kit.ts`; now read from `packing_rules` with member targeting, see `docs/ASSISTANT_WEB.md` §14): originally the first `kit_rules` row whose `match` appears in
 the title as a whole word or phrase, case-insensitive. If none matches and
 `KIT_LLM_SUGGESTIONS=true`, one LLM call suggests a line, cached on
 `CalendarEvent.kitSuggestion` (`""` means "nothing needed").
@@ -194,8 +203,8 @@ npx ts-node scripts/add-allowed-sender.ts 447700900456 Jo jo@example.com
 `wa_id` is the international number, digits only. The email must be that parent's login.
 Set the env vars from `.env.example` (section "Family assistant") locally and in Vercel:
 `WA_PHONE_NUMBER_ID`, `WA_TOKEN`, `WA_VERIFY_TOKEN`, `WA_APP_SECRET`, `OPENAI_API_KEY`,
-`LLM_MODEL`, `CRON_SECRET`, `CONFIRM_MODE` (plus the optional tuning vars). Kit rules can be
-edited with `npx prisma studio` (table `kit_rules`) or SQL.
+`LLM_MODEL`, `CRON_SECRET`, `CONFIRM_MODE` (plus the optional tuning vars). Kit rules are now packing
+rules, edited on `/packing/rules` (`docs/ASSISTANT_WEB.md`).
 
 ### 2. WhatsApp (Meta Cloud API, test number for the pilot)
 1. Create a Meta app (type Business) and add the WhatsApp product. The **test phone number**
@@ -239,7 +248,9 @@ Automated (`npm test`): webhook parsing and signature checks; the step-2 evening
 (swimming kit line exactly once across two ticks, windows across BST/GMT); resolution of the
 step-4 phrases into ops and summaries; confirm modes; yes/no/undo parsing; and the absence of
 any bulk tool. Live model (`OPENAI_API_KEY=... npm run test:assistant`, costs a few cents):
-the step-4 phrases, the ambiguous cancel and the prompt injection, against a fixed calendar.
+the step-4 phrases, the ambiguous cancel and the prompt injection, against a fixed calendar;
+`lib/assistant/assistantWeb.integration.test.ts` adds the web-assistant cases (school email,
+booking, recipe, packing rules, injection email).
 
 Manual, on the real number:
 1. Send "hi" from a parent's phone and get a reply. Send from a non-allowlisted number: no

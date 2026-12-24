@@ -1,11 +1,17 @@
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { DateTime } from "luxon";
 import { prisma } from "@/lib/prisma";
 import type { FamilyContext } from "@/lib/authz";
+import { ApiError } from "@/lib/api-errors";
 import { getFamilyTimezone } from "@/lib/calendar";
 import { buildRRule, getRecurrenceUntil, parseRecurrencePreset } from "@/lib/recurrence";
 import { getOrCreateShoppingList } from "@/lib/shopping";
 import { publishDomainEvent } from "@/lib/realtime";
+import { createPackingExtras, createPackingRule, deletePackingRule, updatePackingRule } from "@/lib/packing";
+import { createMemory, deleteMemory } from "@/lib/assistantMemory";
+import { dueDateFromInput } from "@/lib/todoFormat";
+import { packingRuleSchema } from "@/lib/schemas";
 
 /**
  * Concrete, fully-resolved operations (docs/ASSISTANT.md §2). A WhatsApp tool call is
@@ -16,6 +22,36 @@ import { publishDomainEvent } from "@/lib/realtime";
 
 const iso = z.iso.datetime();
 const category = z.enum(["GROCERIES", "OTHER"]);
+const dateOnly = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const packingKind = z.enum(["BRING", "WEAR", "DO"]);
+const memoryCategory = z.enum(["PERSON", "PLACE", "PANTRY", "PREFERENCE", "GENERAL"]);
+const source = z.enum(["MANUAL", "ASSISTANT"]);
+
+/**
+ * A whole packing rule as plain data: what create/replace write and what delete/replace
+ * snapshot for undo (rules are a full replace of items and members, docs/ASSISTANT_WEB.md
+ * §5.1). Optional fields keep the rule's current/default value when omitted.
+ */
+export const packingRuleSnapshotSchema = z.object({
+  name: z.string().min(1),
+  trigger: z.enum(["EVENT", "WEEKDAYS"]),
+  matchKeywords: z.array(z.string()),
+  daysOfWeek: z.array(z.number().int().min(0).max(6)),
+  memberIds: z.array(z.number().int()),
+  items: z.array(z.object({ text: z.string().min(1), kind: packingKind })).min(1),
+  activeDuringHoliday: z.boolean().optional(),
+  reminderLeadMinutes: z.number().int().nullable().optional(),
+  active: z.boolean().optional(),
+  source: source.optional(),
+});
+export type PackingRuleSnapshot = z.infer<typeof packingRuleSnapshotSchema>;
+
+const memorySnapshotSchema = z.object({
+  text: z.string().min(1),
+  category: memoryCategory,
+  memberId: z.number().int().nullable(),
+  source: source.optional(),
+});
 
 export const opSchema = z.discriminatedUnion("type", [
   // Forward operations (from tool calls)
@@ -27,6 +63,9 @@ export const opSchema = z.discriminatedUnion("type", [
     allDay: z.boolean(),
     participantIds: z.array(z.number().int()),
     location: z.string().nullable(),
+    // Optional so pending actions saved before these existed still validate.
+    rrule: z.string().nullable().optional(),
+    notes: z.string().nullable().optional(),
   }),
   /** occurrenceStart null = the whole event (or whole repeating series). */
   z.object({ type: z.literal("cancel_event"), eventId: z.number().int(), occurrenceStart: iso.nullable() }),
@@ -44,6 +83,33 @@ export const opSchema = z.discriminatedUnion("type", [
     items: z.array(z.object({ name: z.string().min(1), category })).min(1),
   }),
   z.object({ type: z.literal("remove_shopping_items"), itemIds: z.array(z.number().int()).min(1) }),
+  /** One row per member; more than one member shares a fresh shareGroupId (§5.4). */
+  z.object({
+    type: z.literal("add_todo"),
+    text: z.string().min(1),
+    memberIds: z.array(z.number().int()).min(1),
+    dueDate: dateOnly.nullable(),
+    priority: z.boolean(),
+  }),
+  z.object({ type: z.literal("create_packing_rule"), rule: packingRuleSnapshotSchema }),
+  /** Full replace of an existing rule; its inverse is the same op with the previous snapshot. */
+  z.object({ type: z.literal("replace_packing_rule"), ruleId: z.number().int(), rule: packingRuleSnapshotSchema }),
+  /** missingOk: set on undo inverses, so undoing after a hand delete isn't an error. */
+  z.object({ type: z.literal("delete_packing_rule"), ruleId: z.number().int(), missingOk: z.boolean().optional() }),
+  z.object({
+    type: z.literal("add_packing_extras"),
+    date: dateOnly,
+    memberIds: z.array(z.number().int()).min(1),
+    items: z.array(z.object({ text: z.string().min(1), kind: packingKind })).min(1),
+    eventId: z.number().int().nullable(),
+  }),
+  z.object({
+    type: z.literal("add_memory"),
+    text: z.string().min(1),
+    category: memoryCategory,
+    memberId: z.number().int().nullable(),
+  }),
+  z.object({ type: z.literal("delete_memory"), memoryId: z.number().int(), missingOk: z.boolean().optional() }),
   // Inverse operations (only ever produced by executeOp, used by undo)
   z.object({ type: z.literal("delete_event"), eventId: z.number().int() }),
   z.object({ type: z.literal("restore_event"), eventId: z.number().int() }),
@@ -60,6 +126,10 @@ export const opSchema = z.discriminatedUnion("type", [
     type: z.literal("restore_shopping_items"),
     items: z.array(z.object({ name: z.string(), category, checked: z.boolean() })).min(1),
   }),
+  z.object({ type: z.literal("delete_todos"), todoIds: z.array(z.number().int()).min(1) }),
+  z.object({ type: z.literal("restore_packing_rule"), rule: packingRuleSnapshotSchema }),
+  z.object({ type: z.literal("delete_packing_extras"), extraIds: z.array(z.number().int()).min(1) }),
+  z.object({ type: z.literal("restore_memory"), memory: memorySnapshotSchema }),
 ]);
 
 export type Op = z.infer<typeof opSchema>;
@@ -68,6 +138,9 @@ export const DESTRUCTIVE_OPS: ReadonlySet<Op["type"]> = new Set<Op["type"]>([
   "cancel_event",
   "move_event",
   "remove_shopping_items",
+  "replace_packing_rule",
+  "delete_packing_rule",
+  "delete_memory",
 ]);
 
 /** An error whose message is safe and useful to send back to the parent. */
@@ -90,6 +163,72 @@ async function familyShoppingItems(ctx: FamilyContext, itemIds: number[]) {
   });
 }
 
+/** Domain libs throw ApiError (meant for HTTP); turn it into a message for the parent. */
+async function viaDomain<T>(fn: () => Promise<T>, messages: Partial<Record<number, string>> = {}): Promise<T> {
+  try {
+    return await fn();
+  } catch (error) {
+    if (error instanceof ApiError) {
+      throw new UserFacingError(messages[error.status] ?? `I couldn't do that (${error.message}).`);
+    }
+    throw error;
+  }
+}
+
+const ruleInclude = { items: { orderBy: { order: "asc" as const } }, members: true } as const;
+
+async function findFamilyRule(ctx: FamilyContext, ruleId: number) {
+  return prisma.packingRule.findFirst({ where: { id: ruleId, familyGroupId: ctx.familyGroupId }, include: ruleInclude });
+}
+
+/** Snapshot of a stored rule, for undo. */
+function snapshotRule(rule: NonNullable<Awaited<ReturnType<typeof findFamilyRule>>>): PackingRuleSnapshot {
+  return {
+    name: rule.name,
+    trigger: rule.trigger,
+    matchKeywords: rule.matchKeywords,
+    daysOfWeek: rule.daysOfWeek,
+    memberIds: rule.members.map((m) => m.familyMemberId),
+    items: [...rule.items].sort((a, b) => a.order - b.order).map((i) => ({ text: i.text, kind: i.kind })),
+    activeDuringHoliday: rule.activeDuringHoliday,
+    reminderLeadMinutes: rule.reminderLeadMinutes,
+    active: rule.active,
+    source: rule.source,
+  };
+}
+
+/** A snapshot as lib/packing's validated input (same zod schema as the API routes). */
+function ruleInput(rule: PackingRuleSnapshot) {
+  return packingRuleSchema.parse({
+    name: rule.name,
+    trigger: rule.trigger,
+    matchKeywords: rule.matchKeywords,
+    daysOfWeek: rule.daysOfWeek,
+    memberIds: rule.memberIds,
+    items: rule.items,
+    activeDuringHoliday: rule.activeDuringHoliday,
+    reminderLeadMinutes: rule.reminderLeadMinutes,
+    active: rule.active,
+  });
+}
+
+const RULE_ERRORS = (name: string) => ({
+  409: `There's already a packing rule called ${name}.`,
+  404: "I couldn't find that packing rule any more.",
+  400: "Someone on that packing rule isn't in the family any more.",
+});
+
+/** Restore keeps only members still in the family (a removed child shouldn't block undo). */
+async function memberIdsStillInFamily(ctx: FamilyContext, ids: number[]): Promise<number[]> {
+  if (ids.length === 0) return [];
+  const found = await prisma.familyMember.findMany({
+    where: { id: { in: ids }, familyGroupId: ctx.familyGroupId },
+    select: { id: true },
+  });
+  const present = new Set(found.map((m) => m.id));
+  return ids.filter((id) => present.has(id));
+}
+
 export async function executeOp(ctx: FamilyContext, op: Op): Promise<OpOutcome> {
   const familyGroupId = ctx.familyGroupId;
 
@@ -102,6 +241,8 @@ export async function executeOp(ctx: FamilyContext, op: Op): Promise<OpOutcome> 
           startAt: new Date(op.startAt),
           endAt: new Date(op.endAt),
           allDay: op.allDay,
+          rrule: op.rrule ?? null,
+          notes: op.notes ?? null,
           familyGroupId,
           createdByUserId: ctx.user.id,
           participants: { create: op.participantIds.map((familyMemberId) => ({ familyMemberId })) },
@@ -218,6 +359,129 @@ export async function executeOp(ctx: FamilyContext, op: Op): Promise<OpOutcome> 
           },
         ],
       };
+    }
+
+    case "add_todo": {
+      const owners = await prisma.familyMember.count({
+        where: { id: { in: op.memberIds }, familyGroupId },
+      });
+      if (owners !== new Set(op.memberIds).size) throw new UserFacingError("Someone on that to-do isn't in the family any more.");
+      const shareGroupId = op.memberIds.length > 1 ? randomUUID() : null;
+      const dueDate = dueDateFromInput(op.dueDate) ?? null;
+      const created = await prisma.$transaction(
+        op.memberIds.map((userId) =>
+          prisma.todo.create({ data: { text: op.text, userId, priority: op.priority, dueDate, shareGroupId } })
+        )
+      );
+      publishDomainEvent({ type: "TODO_CREATED", familyGroupId });
+      const todoIds = created.map((t) => t.id);
+      return { result: { todoIds, shareGroupId }, inverse: [{ type: "delete_todos", todoIds }] };
+    }
+
+    case "create_packing_rule": {
+      const rule = await viaDomain(
+        () => createPackingRule(ctx, ruleInput(op.rule), { source: "ASSISTANT" }),
+        RULE_ERRORS(op.rule.name)
+      );
+      return { result: { ruleId: rule.id }, inverse: [{ type: "delete_packing_rule", ruleId: rule.id, missingOk: true }] };
+    }
+
+    case "replace_packing_rule": {
+      const existing = await findFamilyRule(ctx, op.ruleId);
+      if (!existing) throw new UserFacingError("I couldn't find that packing rule any more.");
+      const previous = snapshotRule(existing);
+      await viaDomain(() => updatePackingRule(ctx, existing.id, ruleInput(op.rule)), RULE_ERRORS(op.rule.name));
+      return {
+        result: { ruleId: existing.id },
+        inverse: [{ type: "replace_packing_rule", ruleId: existing.id, rule: previous }],
+      };
+    }
+
+    case "delete_packing_rule": {
+      const existing = await findFamilyRule(ctx, op.ruleId);
+      if (!existing) {
+        if (op.missingOk) return { result: { deleted: null }, inverse: [] };
+        throw new UserFacingError("I couldn't find that packing rule any more.");
+      }
+      const previous = snapshotRule(existing);
+      await viaDomain(() => deletePackingRule(ctx, existing.id), RULE_ERRORS(existing.name));
+      return { result: { deleted: existing.id }, inverse: [{ type: "restore_packing_rule", rule: previous }] };
+    }
+
+    case "restore_packing_rule": {
+      const memberIds = await memberIdsStillInFamily(ctx, op.rule.memberIds);
+      const rule = await viaDomain(
+        () => createPackingRule(ctx, ruleInput({ ...op.rule, memberIds }), { source: op.rule.source ?? "ASSISTANT" }),
+        RULE_ERRORS(op.rule.name)
+      );
+      return { result: { ruleId: rule.id }, inverse: [] };
+    }
+
+    case "add_packing_extras": {
+      const extras = await viaDomain(
+        () =>
+          createPackingExtras(
+            ctx,
+            { date: op.date, familyMemberIds: op.memberIds, items: op.items, eventId: op.eventId },
+            { source: "ASSISTANT" }
+          ),
+        { 400: "Someone on that packing list, or its event, isn't in the family any more." }
+      );
+      const extraIds = extras.map((e) => e.id);
+      return { result: { extraIds }, inverse: [{ type: "delete_packing_extras", extraIds }] };
+    }
+
+    case "add_memory": {
+      const memory = await viaDomain(
+        () => createMemory(ctx, { text: op.text, category: op.category, familyMemberId: op.memberId }, { source: "ASSISTANT" }),
+        { 400: "That family member isn't in the family any more." }
+      );
+      return { result: { memoryId: memory.id }, inverse: [{ type: "delete_memory", memoryId: memory.id, missingOk: true }] };
+    }
+
+    case "delete_memory": {
+      const existing = await prisma.assistantMemory.findFirst({ where: { id: op.memoryId, familyGroupId } });
+      if (!existing) {
+        if (op.missingOk) return { result: { deleted: null }, inverse: [] };
+        throw new UserFacingError("I couldn't find that household fact any more.");
+      }
+      await viaDomain(() => deleteMemory(ctx, existing.id), { 404: "I couldn't find that household fact any more." });
+      return {
+        result: { deleted: existing.id },
+        inverse: [
+          {
+            type: "restore_memory",
+            memory: {
+              text: existing.text,
+              category: existing.category,
+              memberId: existing.familyMemberId,
+              source: existing.source,
+            },
+          },
+        ],
+      };
+    }
+
+    case "restore_memory": {
+      const [memberId] = op.memory.memberId != null ? await memberIdsStillInFamily(ctx, [op.memory.memberId]) : [];
+      const memory = await createMemory(
+        ctx,
+        { text: op.memory.text, category: op.memory.category, familyMemberId: memberId ?? null },
+        { source: op.memory.source ?? "ASSISTANT" }
+      );
+      return { result: { memoryId: memory.id }, inverse: [] };
+    }
+
+    case "delete_todos": {
+      await prisma.todo.deleteMany({ where: { id: { in: op.todoIds }, familyMember: { familyGroupId } } });
+      publishDomainEvent({ type: "TODO_DELETED", familyGroupId });
+      return { result: { deleted: op.todoIds }, inverse: [] };
+    }
+
+    case "delete_packing_extras": {
+      await prisma.packingExtra.deleteMany({ where: { id: { in: op.extraIds }, familyGroupId } });
+      publishDomainEvent({ type: "PACKING_EXTRA_DELETED", familyGroupId });
+      return { result: { deleted: op.extraIds }, inverse: [] };
     }
 
     case "delete_event": {

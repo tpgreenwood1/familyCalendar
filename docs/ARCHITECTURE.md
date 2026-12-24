@@ -50,6 +50,8 @@ app/
                                  chores/edit/ is a separate, member-filterable editing page
   chores/[memberId]/            read-only current-week overview for one member (§13.8)
   routines/, shopping/          one page per domain, each backed by a *Board component
+  packing/, packing/rules/      computed packing lists + rule editor (docs/ASSISTANT_WEB.md)
+  assistant/, assistant/memory/ web assistant (paste → drafts → apply/undo) + household facts
   dashboard/                    Phase 9 combined view (lib/dashboardData.ts)
   wall/                         Phase 10 wall-mounted display (shares dashboard data/hooks);
                                  deliberately excluded from the shared Header/Footer -- kiosk
@@ -81,6 +83,13 @@ lib/
   predefinedChores.ts           fixed starter list offered when adding a chore (+ custom entry)
   textFormat.ts                 shared capitalize() -- used by lib/chores.ts and lib/shopping.ts
   weather.ts                    Open-Meteo client (no API key) for the home page's WeatherWidget
+  todos.ts, todoFormat.ts       to-do domain layer (due dates, shared to-dos) + client-safe formatting
+  packing.ts                    packing rules/extras CRUD, pure buildPackingList/formatPackingMessage
+  assistantMemory.ts            household facts CRUD + memoriesForPrompt
+  assistantDrafts.ts            client-safe helpers for the web assistant's review screen
+  assistant/                    shared assistant pipeline (tools → resolve → ops → confirm) for
+                                 Telegram/WhatsApp (docs/ASSISTANT.md) and the web (web.ts,
+                                 docs/ASSISTANT_WEB.md)
 middleware.ts                   Edge cookie-presence gate (real check happens per-page/route)
 prisma/schema.prisma            see docs/DATABASE.md
 ```

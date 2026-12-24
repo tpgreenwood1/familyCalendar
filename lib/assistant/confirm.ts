@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { Prisma, type AllowedSender } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import type { FamilyContext } from "@/lib/authz";
+import type { AssistantActor } from "@/lib/assistant/actor";
 import { DESTRUCTIVE_OPS, executeOp, opSchema, UserFacingError, type Op } from "@/lib/assistant/ops";
 import { logError, logEvent, maskWaId } from "@/lib/log";
 
@@ -14,7 +15,7 @@ import { logError, logEvent, maskWaId } from "@/lib/log";
 export type ConfirmMode = "always" | "destructive" | "never";
 
 export const PENDING_TTL_MS = 30 * 60 * 1000;
-const UNDO_LOOKBACK_MS = 24 * 60 * 60 * 1000;
+export const UNDO_LOOKBACK_MS = 24 * 60 * 60 * 1000;
 
 export function confirmMode(): ConfirmMode {
   const mode = process.env.CONFIRM_MODE;
@@ -44,20 +45,20 @@ export function confirmationText(summaries: string[], prefix = ""): string {
 }
 
 export async function createPendingAction(
-  sender: AllowedSender,
+  actor: AssistantActor,
   payload: PendingPayload,
   summary: string
 ): Promise<string> {
   const row = await prisma.pendingAction.create({
     data: {
-      waId: sender.waId,
-      familyGroupId: sender.familyGroupId,
+      actorKey: actor.key,
+      familyGroupId: actor.familyGroupId,
       summary,
       action: payload as unknown as Prisma.InputJsonValue,
       expiresAt: new Date(Date.now() + PENDING_TTL_MS),
     },
   });
-  logEvent("assistant.pending_created", { from: maskWaId(sender.waId), kind: payload.kind, ops: payload.ops.length });
+  logEvent("assistant.pending_created", { from: maskWaId(actor.key), kind: payload.kind, ops: payload.ops.length });
   return row.id;
 }
 
@@ -69,19 +70,19 @@ export type PendingResolution =
   | { status: "confirmed"; payload: PendingPayload; summary: string };
 
 /**
- * Settles a pending action: by id (button tap) or the sender's most recent one (typed
+ * Settles a pending action: by id (button tap) or the actor's most recent one (typed
  * yes/no). The status flip is a conditional update, so a double-tapped Yes or a
  * re-delivered message can never execute the same action twice.
  */
 export async function settlePendingAction(
-  sender: AllowedSender,
+  actor: AssistantActor,
   decision: "yes" | "no",
   pendingId?: string
 ): Promise<PendingResolution> {
   const row = pendingId
-    ? await prisma.pendingAction.findFirst({ where: { id: pendingId, waId: sender.waId } })
+    ? await prisma.pendingAction.findFirst({ where: { id: pendingId, actorKey: actor.key } })
     : await prisma.pendingAction.findFirst({
-        where: { waId: sender.waId, status: "pending" },
+        where: { actorKey: actor.key, status: "pending" },
         orderBy: { createdAt: "desc" },
       });
   if (!row) return { status: "none" };
@@ -106,15 +107,16 @@ export async function settlePendingAction(
 /**
  * Executes ops in order, writing one ActionAudit row each (with its inverse, for undo).
  * If any op fails, the ones already done are rolled back via their inverses, so a batch
- * is all-or-nothing from the parent's point of view.
+ * is all-or-nothing from the parent's point of view. Returns the batch id (the web
+ * assistant's undo handle).
  */
 export async function executeBatch(
-  sender: AllowedSender,
+  actor: AssistantActor,
   ctx: FamilyContext,
   ops: Op[],
   summaries: string[],
   options: { isUndo?: boolean } = {}
-): Promise<void> {
+): Promise<string> {
   const batchId = randomUUID();
   const done: { auditId: number; inverse: Op[] }[] = [];
 
@@ -124,8 +126,8 @@ export async function executeBatch(
       const outcome = await executeOp(ctx, op);
       const audit = await prisma.actionAudit.create({
         data: {
-          waId: sender.waId,
-          familyGroupId: sender.familyGroupId,
+          actorKey: actor.key,
+          familyGroupId: actor.familyGroupId,
           batchId,
           tool: options.isUndo ? `undo:${op.type}` : op.type,
           args: op as unknown as Prisma.InputJsonValue,
@@ -136,12 +138,12 @@ export async function executeBatch(
       });
       done.push({ auditId: audit.id, inverse: outcome.inverse });
     } catch (error) {
-      logError("assistant.execute_failed", error, { from: maskWaId(sender.waId), op: op.type });
+      logError("assistant.execute_failed", error, { from: maskWaId(actor.key), op: op.type });
       await prisma.actionAudit
         .create({
           data: {
-            waId: sender.waId,
-            familyGroupId: sender.familyGroupId,
+            actorKey: actor.key,
+            familyGroupId: actor.familyGroupId,
             batchId,
             tool: op.type,
             args: op as unknown as Prisma.InputJsonValue,
@@ -156,7 +158,8 @@ export async function executeBatch(
       throw new UserFacingError("I couldn't do that, so nothing was changed.");
     }
   }
-  logEvent("assistant.executed", { from: maskWaId(sender.waId), ops: ops.length, undo: !!options.isUndo });
+  logEvent("assistant.executed", { from: maskWaId(actor.key), ops: ops.length, undo: !!options.isUndo });
+  return batchId;
 }
 
 async function rollback(ctx: FamilyContext, done: { auditId: number; inverse: Op[] }[]): Promise<void> {
@@ -170,13 +173,13 @@ async function rollback(ctx: FamilyContext, done: { auditId: number; inverse: Op
   }
 }
 
-/** The sender's most recent executed, not-yet-undone batch, as the ops that reverse it. */
+/** The actor's most recent executed, not-yet-undone batch, as the ops that reverse it. */
 export async function findUndoTarget(
-  sender: AllowedSender
+  actor: AssistantActor
 ): Promise<{ batchId: string; ops: Op[]; summaries: string[] } | null> {
   const latest = await prisma.actionAudit.findFirst({
     where: {
-      waId: sender.waId,
+      actorKey: actor.key,
       batchId: { not: null },
       undoneAt: null,
       inverse: { not: Prisma.DbNull },
@@ -186,9 +189,12 @@ export async function findUndoTarget(
     orderBy: { at: "desc" },
   });
   if (!latest?.batchId) return null;
+  return undoOpsForBatch(latest.batchId);
+}
 
+async function undoOpsForBatch(batchId: string): Promise<{ batchId: string; ops: Op[]; summaries: string[] }> {
   const rows = await prisma.actionAudit.findMany({
-    where: { batchId: latest.batchId, undoneAt: null, inverse: { not: Prisma.DbNull } },
+    where: { batchId, undoneAt: null, inverse: { not: Prisma.DbNull } },
     orderBy: { id: "asc" },
   });
   const ops = [...rows].reverse().flatMap((row) => z.array(opSchema).parse(row.inverse));
@@ -196,7 +202,33 @@ export async function findUndoTarget(
     const summary = (row.result as { summary?: unknown } | null)?.summary;
     return typeof summary === "string" ? summary : row.tool;
   });
-  return { batchId: latest.batchId, ops, summaries };
+  return { batchId, ops, summaries };
+}
+
+/**
+ * A specific batch's inverse ops (web Undo button), under the same rules as findUndoTarget:
+ * only the actor's own batch in their own family, executed within the last 24 hours, not
+ * already undone and not itself an undo. Null otherwise.
+ */
+export async function findUndoBatch(
+  actor: AssistantActor,
+  batchId: string
+): Promise<{ batchId: string; ops: Op[]; summaries: string[] } | null> {
+  const row = await prisma.actionAudit.findFirst({
+    where: {
+      batchId,
+      actorKey: actor.key,
+      familyGroupId: actor.familyGroupId,
+      undoneAt: null,
+      inverse: { not: Prisma.DbNull },
+      NOT: { tool: { startsWith: "undo:" } },
+      at: { gte: new Date(Date.now() - UNDO_LOOKBACK_MS) },
+    },
+    select: { id: true },
+  });
+  if (!row) return null;
+  const target = await undoOpsForBatch(batchId);
+  return target.ops.length ? target : null;
 }
 
 /** Marks a batch undone before its inverse runs; false if someone already undid it. */

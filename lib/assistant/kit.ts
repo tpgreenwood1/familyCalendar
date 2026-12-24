@@ -1,26 +1,42 @@
-import type { KitRule } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { completeText, llmConfigured } from "@/lib/assistant/llm";
+import { matchPackingRules, ruleTargets, type PackingRuleLike } from "@/lib/packing";
 import { logError } from "@/lib/log";
 
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/**
+ * The family's EVENT packing rules that apply to this occurrence, in id order: keyword match
+ * (lib/packing.ts, the old kit_rules whole-word logic) and the §6.1 targeting table, so a
+ * "Swimming" rule for Sam doesn't put kit on Mia's swimming (docs/ASSISTANT_WEB.md D9).
+ */
+export function applicableRules<T extends PackingRuleLike>(
+  event: { title: string; participants: { id: number }[] },
+  rules: T[]
+): T[] {
+  const participantIds = event.participants.map((p) => p.id);
+  return matchPackingRules(event.title, rules).filter(
+    (rule) => ruleTargets(rule.members.map((m) => m.familyMemberId), participantIds).length > 0
+  );
 }
 
-/** First rule whose keyword appears in the title as a whole word/phrase, case-insensitive
- * ("PE" matches "Sam PE day" but not "Recipe club"). Rules are checked in id order. */
-export function matchKitRule<T extends Pick<KitRule, "match">>(title: string, rules: T[]): T | null {
-  for (const rule of rules) {
-    const keyword = rule.match.trim();
-    if (!keyword) continue;
-    const pattern = new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRegExp(keyword)}([^\\p{L}\\p{N}]|$)`, "iu");
-    if (pattern.test(title)) return rule;
+/** The BRING items of every applicable rule, de-duplicated case-insensitively, or null if no
+ * rule applies. "" means a rule applies but has nothing to bring (only wear/do items). */
+export function ruleKitLine(
+  event: { title: string; participants: { id: number }[] },
+  rules: PackingRuleLike[]
+): string | null {
+  const matched = applicableRules(event, rules);
+  if (matched.length === 0) return null;
+  const seen = new Set<string>();
+  const items: string[] = [];
+  for (const rule of matched) {
+    for (const item of [...rule.items].sort((a, b) => a.order - b.order)) {
+      const key = item.text.trim().toLowerCase();
+      if (item.kind !== "BRING" || !key || seen.has(key)) continue;
+      seen.add(key);
+      items.push(item.text.trim());
+    }
   }
-  return null;
-}
-
-export function loadKitRules(): Promise<KitRule[]> {
-  return prisma.kitRule.findMany({ orderBy: { id: "asc" } });
+  return items.join(", ");
 }
 
 function llmSuggestionsEnabled(): boolean {
@@ -28,17 +44,18 @@ function llmSuggestionsEnabled(): boolean {
 }
 
 /**
- * "What to bring" for an event: a matching kit rule first (deterministic); otherwise,
+ * "What to bring" for an event: the family's matching packing rules first (deterministic,
+ * their BRING items); otherwise,
  * if KIT_LLM_SUGGESTIONS=true, a one-line LLM suggestion cached on the event
  * (CalendarEvent.kitSuggestion, "" meaning "asked, nothing needed") so each event costs at
  * most one call. Returns null when there's nothing to bring.
  */
 export async function getKitLine(
-  event: { eventId: number; title: string; location: string | null },
-  rules: KitRule[]
+  event: { eventId: number; title: string; location: string | null; participants: { id: number }[] },
+  rules: PackingRuleLike[]
 ): Promise<string | null> {
-  const rule = matchKitRule(event.title, rules);
-  if (rule) return rule.items.join(", ");
+  const fromRules = ruleKitLine(event, rules);
+  if (fromRules !== null) return fromRules || null;
   if (!llmSuggestionsEnabled()) return null;
 
   const cached = await prisma.calendarEvent.findUnique({

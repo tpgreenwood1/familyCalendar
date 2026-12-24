@@ -99,12 +99,16 @@ of caller. Both 404 if the id isn't in the caller's family. `PATCH` body:
 ### `GET/POST /api/todos`
 `GET`: session required, returns the family's todos across all members. `POST`:
 `requireCan("todo.manage")`; body `todoCreateSchema` (`text`, `userId` — must be a
-`FamilyMember` in the caller's family, `priority?`); publishes `TODO_CREATED`.
+`FamilyMember` in the caller's family, `priority?`, `dueDate?` — `YYYY-MM-DD` or null); publishes
+`TODO_CREATED`. Both are thin wrappers over `lib/todos.ts`; `GET` sorts by priority, due date,
+then created date.
 
 ### `PATCH/DELETE /api/todos/[id]`
 `requireCan("todo.manage")`; 404 if the todo isn't in the caller's family (via
 `familyMember.familyGroupId`). `PATCH` body `todoUpdateSchema`; publishes `TODO_COMPLETED` if
-`completed` was included, else `TODO_UPDATED`. `DELETE` publishes `TODO_DELETED`.
+`completed` was included, else `TODO_UPDATED`; `dueDate: null` clears the deadline. Completing or
+un-completing a shared to-do (`shareGroupId`) updates every row in its group. `DELETE` removes
+only that one row and publishes `TODO_DELETED`.
 
 ### `GET/POST /api/calendar/events`
 Thin wrappers over `lib/calendar.ts`. `GET`: session required; query `start`/`end` (ISO,
@@ -252,6 +256,45 @@ announcement routes.
 - `GET /api/announcements/due`, `POST /api/announcements/[id]/ack`: session required; the
   wall tablet's banner/speech feed.
 - `GET /api/health`: public DB status; config/scheduler detail with the cron secret.
+
+### Packing routes
+See `docs/ASSISTANT_WEB.md` §5–6. Session required; writes need `requireCan("packing.manage")`.
+Thin wrappers over `lib/packing.ts`; writes publish `PACKING_*` domain events.
+- `GET /api/packing?date=YYYY-MM-DD`: the computed `PackingList` (per-member bring/wear/do lines
+  with sources and reasons, `eventsWithoutRules`, list-level `unassignedEvents`). `date` defaults
+  to today in the family's timezone.
+- `GET/POST /api/packing/rules`: list rules (with items and members) / create one. Body
+  `packingRuleSchema` (`name`, `trigger` `EVENT|WEEKDAYS`, `matchKeywords`, `daysOfWeek`,
+  `activeDuringHoliday`, `reminderLeadMinutes`, `active`, `memberIds`, `items[] {text, kind}`);
+  `WEEKDAYS` needs members and days. Names are unique per family.
+- `PATCH/DELETE /api/packing/rules/[id]`: `PATCH` is a full replace (same body as `POST`) of
+  the rule, its items and its members. 404 outside the caller's family.
+- `POST /api/packing/extras`: body `packingExtraCreateSchema` (`date`, `familyMemberIds[]`,
+  `items[]`, `eventId?`); one row per member per item.
+- `DELETE /api/packing/extras/[id]`: deletes one extra.
+- `GET /api/packing/preview?date=&mode=evening|morning`: `{ text }` from
+  `formatPackingMessage`, the plumbing for the future scheduled messages.
+
+### Web assistant routes
+See `docs/ASSISTANT_WEB.md` §8. Session required; the actor is `web:<userId>`. `maxDuration = 60`.
+Pasted documents and messages are never stored or logged.
+- `POST /api/assistant/interpret`: body `{ message?, document? (≤ 30k chars), history? }` (at
+  least one of message/document; history trimmed to the last 8 turns) → `{ replies, options,
+  drafts }`, where each draft is `{ id, call, summary, warnings, selected }`. One LLM call;
+  nothing is written. Rate-limited per actor (`ASSISTANT_RATE_LIMIT` per 10 min, in memory per
+  instance) → 429.
+- `POST /api/assistant/apply`: body `{ drafts: { call }[] }` (≤ 15) → `{ ok: true, batchId,
+  summaries }`, or 422 `{ ok: false, errors: [{ index, errors[] }] }` with nothing applied. Every
+  call is re-parsed and re-resolved server-side (no LLM) and executed as one audited batch.
+- `POST /api/assistant/undo`: body `{ batchId }` → summaries of what was undone. Only the
+  caller's own batches from the last 24 hours (404 otherwise, 409 if already undone; 422 if
+the inverse can no longer be applied).
+- `GET /api/assistant/history`: the family's recent assistant batches across web, Telegram and
+  WhatsApp (who, channel, summaries, undone, whether the caller can undo it).
+- `GET/POST /api/assistant/memories`, `PATCH/DELETE /api/assistant/memories/[id]`: household
+  facts CRUD (`requireCan("assistantMemory.manage")` for writes). Body
+  `assistantMemoryCreateSchema`/`assistantMemoryUpdateSchema` (`text` ≤ 200 chars, `category`
+  `PERSON|PLACE|PANTRY|PREFERENCE|GENERAL`, `familyMemberId?`); manual writes are `source: MANUAL`.
 
 ## On-demand generation, not cron
 

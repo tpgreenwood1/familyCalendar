@@ -4,6 +4,7 @@ import type { FamilyMember, Todo } from "@prisma/client";
 import type { ChoreOccurrenceDTO } from "@/lib/chores";
 import type { RoutineOccurrenceDTO } from "@/lib/routines";
 import { getFamilyMemberColor } from "@/lib/familyMemberColors";
+import { formatDueDate, isOverdue, localToday, sortTodos } from "@/lib/todoFormat";
 
 const PERIOD_LABELS: Record<string, string> = {
   MORNING: "Morning",
@@ -38,7 +39,8 @@ export default function MemberDashboardCard({
   large?: boolean;
 }) {
   const color = getFamilyMemberColor(member.color);
-  const activeTodos = todos.filter((t) => !t.completed);
+  const activeTodos = sortTodos(todos.filter((t) => !t.completed));
+  const today = localToday();
   const routinesByPeriod = [...routineOccurrences].sort(
     (a, b) => PERIOD_ORDER.indexOf(a.period) - PERIOD_ORDER.indexOf(b.period)
   );
@@ -159,6 +161,15 @@ export default function MemberDashboardCard({
                   className={`${checkboxSize} shrink-0 accent-gray-500`}
                 />
                 <span className={`flex-1 truncate ${rowText} text-white`}>{todo.text}</span>
+                {todo.dueDate && (
+                  <span
+                    className={`shrink-0 ${large ? "text-base" : "text-xs"} ${
+                      isOverdue(todo, today) ? "font-medium text-red-400" : "text-gray-500"
+                    }`}
+                  >
+                    due {formatDueDate(todo.dueDate, today)}
+                  </span>
+                )}
                 {todo.priority && (
                   <span className={`shrink-0 text-amber-400 ${large ? "text-2xl" : "text-lg"}`}>★</span>
                 )}

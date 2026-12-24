@@ -219,4 +219,10 @@ describe("todoCreateSchema / todoUpdateSchema", () => {
   it("accepts an update that only flips priority", () => {
     expect(todoUpdateSchema.safeParse({ priority: true }).success).toBe(true);
   });
+
+  it("accepts an optional date-only due date, and null to clear it", () => {
+    expect(todoCreateSchema.parse({ text: "Slip", userId: 1, dueDate: "2026-12-15" }).dueDate).toBe("2026-12-15");
+    expect(todoCreateSchema.safeParse({ text: "Slip", userId: 1, dueDate: "15/12/2026" }).success).toBe(false);
+    expect(todoUpdateSchema.safeParse({ dueDate: null }).success).toBe(true);
+  });
 });

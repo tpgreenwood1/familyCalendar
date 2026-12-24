@@ -56,7 +56,9 @@ export type Action =
   | "shoppingItem.manage"
   | "specialOccasion.manage"
   | "photoAlbum.manage"
-  | "photo.manage";
+  | "photo.manage"
+  | "packing.manage"
+  | "assistantMemory.manage";
 
 export function can(context: FamilyContext, action: Action): boolean {
   switch (action) {
@@ -73,6 +75,8 @@ export function can(context: FamilyContext, action: Action): boolean {
     case "specialOccasion.manage":
     case "photoAlbum.manage":
     case "photo.manage":
+    case "packing.manage":
+    case "assistantMemory.manage":
       return true;
   }
 }

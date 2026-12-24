@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
 import { requireSession, requireCan } from "@/lib/authz";
 import { todoUpdateSchema } from "@/lib/schemas";
 import { ApiError, errorResponse } from "@/lib/api-errors";
-import { publishDomainEvent } from "@/lib/realtime";
+import { deleteTodo, updateTodo } from "@/lib/todos";
 
+/** Completing/un-completing a shared to-do updates every row in its share group (§5.4). */
 export async function PATCH(
   request: Request,
   { params }: { params: { id: string } }
@@ -18,24 +18,8 @@ export async function PATCH(
       throw new ApiError(400, "invalid id");
     }
 
-    const owned = await prisma.todo.findFirst({
-      where: { id, familyMember: { familyGroupId: ctx.familyGroupId } },
-    });
-    if (!owned) {
-      throw new ApiError(404, "not found");
-    }
-
-    const { text, completed, priority } = todoUpdateSchema.parse(await request.json());
-
-    const todo = await prisma.todo.update({
-      where: { id },
-      data: { text, completed, priority },
-    });
-
-    publishDomainEvent({
-      type: completed !== undefined ? "TODO_COMPLETED" : "TODO_UPDATED",
-      familyGroupId: ctx.familyGroupId,
-    });
+    const input = todoUpdateSchema.parse(await request.json());
+    const todo = await updateTodo(ctx, id, input);
 
     return NextResponse.json(todo);
   } catch (error) {
@@ -56,16 +40,7 @@ export async function DELETE(
       throw new ApiError(400, "invalid id");
     }
 
-    const owned = await prisma.todo.findFirst({
-      where: { id, familyMember: { familyGroupId: ctx.familyGroupId } },
-    });
-    if (!owned) {
-      throw new ApiError(404, "not found");
-    }
-
-    await prisma.todo.delete({ where: { id } });
-
-    publishDomainEvent({ type: "TODO_DELETED", familyGroupId: ctx.familyGroupId });
+    await deleteTodo(ctx, id);
 
     return NextResponse.json({ success: true });
   } catch (error) {

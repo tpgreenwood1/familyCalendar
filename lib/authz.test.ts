@@ -17,6 +17,11 @@ const ALL_ACTIONS: Action[] = [
   "routine.manage",
   "routineOccurrence.manage",
   "shoppingItem.manage",
+  "specialOccasion.manage",
+  "photoAlbum.manage",
+  "photo.manage",
+  "packing.manage",
+  "assistantMemory.manage",
 ];
 
 const context: FamilyContext = {

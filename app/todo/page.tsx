@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import type { FamilyMember, Todo } from "@prisma/client";
 import { getCurrentUser, getFamilyMembership } from "@/lib/authz";
 import { prisma } from "@/lib/prisma";
+import { listTodos } from "@/lib/todos";
 import TodoBoard from "@/components/TodoBoard";
 import Header from "@/components/Header";
 import Footer from "@/components/Footer";
@@ -21,10 +22,7 @@ async function getBoardData(familyGroupId: number): Promise<{
   try {
     const [familyMembers, todos] = await Promise.all([
       prisma.familyMember.findMany({ where: { familyGroupId }, orderBy: { createdAt: "asc" } }),
-      prisma.todo.findMany({
-        where: { familyMember: { familyGroupId } },
-        orderBy: { createdAt: "asc" },
-      }),
+      listTodos(familyGroupId),
     ]);
     return { familyMembers, todos };
   } catch {

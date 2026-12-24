@@ -15,6 +15,8 @@ const TILES = [
   { href: "/chores", icon: "🧹", label: "Chores" },
   { href: "/routines", icon: "⏰", label: "Routines" },
   { href: "/shopping", icon: "🛒", label: "Shopping List" },
+  { href: "/packing", icon: "🎒", label: "Packing" },
+  { href: "/assistant", icon: "✨", label: "Assistant" },
   { href: "/occasions", icon: "🎂", label: "Special Occasions" },
   { href: "/photos", icon: "📷", label: "Photos" },
   { href: "/wall", icon: "🖥️", label: "Wall Display" },

@@ -71,6 +71,20 @@ Built from a separate build spec, all five steps done — see `docs/ASSISTANT.md
 deliberately brings WhatsApp messaging, reminder notifications and an LLM into scope for the
 two parents, overriding those items in the list below for this feature only.
 
+## Web assistant, packing lists and assistant memory
+
+Built (2026-12-24) per `docs/ASSISTANT_WEB.md`; migration `20261224120000_add_packing_and_memory`
+**not yet applied** to production (apply before deploying, §13 there).
+- `/assistant`: paste an email, booking or recipe (or type a request) → reviewable drafts →
+  apply → undo. Same tools/resolve/ops/audit pipeline as Telegram, which gets the new tools too.
+- `/packing` and `/packing/rules`: computed per-child bring/wear/do lists from family-scoped
+  packing rules (event keyword or weekday triggers) plus one-off extras; message preview.
+- `/assistant/memory`: household facts fed to the prompt; pantry facts untick recipe items.
+- To-dos gained due dates and shared (both-parent) to-dos.
+- Live-model evals: `lib/assistant/assistantWeb.integration.test.ts` (`npm run test:assistant`).
+- Next (not built): scheduled evening/morning packing + day-summary messages, a wall/dashboard
+  packing tile, image/PDF input, then a migration dropping `kit_rules`.
+
 ## Explicitly out of scope (§29/§30)
 
 Not on this roadmap at all, by design: messaging, event invitations/attachments, notifications

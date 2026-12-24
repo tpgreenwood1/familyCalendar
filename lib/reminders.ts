@@ -1,8 +1,9 @@
 import { DateTime } from "luxon";
-import { Prisma, type AllowedSender, type KitRule } from "@prisma/client";
+import { Prisma, type AllowedSender } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { listFamilyEventsInRange, type CalendarOccurrence } from "@/lib/calendar";
-import { getKitLine, loadKitRules, matchKitRule } from "@/lib/assistant/kit";
+import { applicableRules, getKitLine } from "@/lib/assistant/kit";
+import { loadPackingRules, type PackingRuleWithRelations } from "@/lib/packing";
 import { sendReminder } from "@/lib/messaging";
 import { logError, logEvent, maskWaId } from "@/lib/log";
 
@@ -159,7 +160,7 @@ async function deliver(d: Delivery, stats: TickStats): Promise<void> {
   }
 }
 
-async function withKit(occurrences: CalendarOccurrence[], rules: KitRule[]): Promise<DayItem[]> {
+async function withKit(occurrences: CalendarOccurrence[], rules: PackingRuleWithRelations[]): Promise<DayItem[]> {
   const items: DayItem[] = [];
   for (const occurrence of occurrences) items.push({ occurrence, kit: await getKitLine(occurrence, rules) });
   return items;
@@ -174,13 +175,12 @@ export type TickOptions = { now?: Date; only?: "digest" };
 export async function runTick(options: TickOptions = {}): Promise<TickStats> {
   const now = options.now ?? new Date();
   const stats: TickStats = { sent: 0, skipped: 0, failed: 0 };
-  const [families, rules] = await Promise.all([
-    prisma.familyGroup.findMany({ select: { id: true, timezone: true } }),
-    loadKitRules(),
-  ]);
+  const families = await prisma.familyGroup.findMany({ select: { id: true, timezone: true } });
 
   for (const family of families) {
     try {
+      // Packing rules are family-scoped (docs/ASSISTANT_WEB.md D9), unlike the old kit_rules.
+      const rules = await loadPackingRules(family.id);
       await tickFamily(family, rules, now, options, stats);
     } catch (error) {
       stats.failed++;
@@ -203,7 +203,7 @@ export async function runTick(options: TickOptions = {}): Promise<TickStats> {
 
 async function tickFamily(
   family: { id: number; timezone: string },
-  rules: KitRule[],
+  rules: PackingRuleWithRelations[],
   now: Date,
   options: TickOptions,
   stats: TickStats
@@ -260,14 +260,15 @@ async function tickFamily(
     }
   }
 
-  // Lead reminders: per-event, default lead overridable per "event type" via kit rules.
+  // Lead reminders: per-event, default lead overridable per "event type" via a packing
+  // rule's reminderLeadMinutes (the first applicable rule, by id, decides).
   const defaultLead = defaultLeadMinutes();
-  const maxLead = Math.max(defaultLead, ...rules.map((r) => r.leadMinutes ?? 0));
+  const maxLead = Math.max(defaultLead, ...rules.map((r) => r.reminderLeadMinutes ?? 0));
   if (maxLead <= 0) return;
   const upcoming = await listFamilyEventsInRange(family.id, now, new Date(now.getTime() + maxLead * 60_000));
   for (const occurrence of upcoming) {
     if (occurrence.allDay) continue;
-    const lead = matchKitRule(occurrence.title, rules)?.leadMinutes ?? defaultLead;
+    const lead = applicableRules(occurrence, rules)[0]?.reminderLeadMinutes ?? defaultLead;
     if (!isLeadDue(occurrence.startAt, now, lead)) continue;
     const kit = await getKitLine(occurrence, rules);
     const time = formatClock(occurrence.startAt, tz);

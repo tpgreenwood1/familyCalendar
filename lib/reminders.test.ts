@@ -24,10 +24,25 @@ const swimming = {
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     familyGroup: { findMany: async () => [{ id: 1, timezone: "Europe/London" }] },
-    kitRule: {
-      findMany: async () => [
-        { id: 1, match: "swimming", items: ["swimming kit", "towel", "goggles"], leadMinutes: null },
-      ],
+    // Family-scoped packing rules replaced the global kit_rules (docs/ASSISTANT_WEB.md D9).
+    packingRule: {
+      findMany: async ({ where }: { where: { familyGroupId: number } }) =>
+        where.familyGroupId === 1
+          ? [
+              {
+                id: 1,
+                name: "Swimming",
+                trigger: "EVENT",
+                matchKeywords: ["swimming"],
+                daysOfWeek: [],
+                activeDuringHoliday: false,
+                reminderLeadMinutes: null,
+                active: true,
+                items: ["swimming kit", "towel", "goggles"].map((text, order) => ({ text, kind: "BRING", order })),
+                members: [],
+              },
+            ]
+          : [],
     },
     allowedSender: {
       findMany: async () => [

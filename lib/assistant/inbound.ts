@@ -8,6 +8,7 @@ import { MUTATING_TOOLS, type ToolCall } from "@/lib/assistant/tools";
 import { resolveToolCall, type Proposal } from "@/lib/assistant/resolve";
 import { UserFacingError } from "@/lib/assistant/ops";
 import { checkRateLimit } from "@/lib/assistant/rateLimit";
+import { actorFromSender, maxChangesPerMessage, type AssistantActor } from "@/lib/assistant/actor";
 import { ambiguousTargetsQuestion } from "@/lib/assistant/ambiguity";
 import {
   claimUndo,
@@ -26,7 +27,6 @@ import {
  * returned 200 (docs/ASSISTANT.md §2). Order: Yes/No (button or typed) -> "undo" -> LLM.
  */
 
-const MAX_CHANGES_PER_MESSAGE = 5;
 const HISTORY_WINDOW_MS = 30 * 60 * 1000;
 const GENERIC_ERROR = "Sorry, I couldn't do that.";
 const HELP_TEXT = (name: string) =>
@@ -54,11 +54,12 @@ export function classifyText(text: string): "yes" | "no" | "undo" | "other" {
 }
 
 export async function handleInbound(sender: AllowedSender, message: InboundMessage): Promise<void> {
-  const reply = (text: string) => sendText(sender.waId, text);
+  const actor = actorFromSender(sender);
+  const reply = (text: string) => sendText(actor.key, text);
   try {
-    const rate = await checkRateLimit(sender.waId);
+    const rate = await checkRateLimit(actor.key);
     if (rate !== "ok") {
-      logEvent("assistant.rate_limited", { from: maskWaId(sender.waId) });
+      logEvent("assistant.rate_limited", { from: maskWaId(actor.key) });
       if (rate === "limited_notify") {
         await reply("You're sending messages faster than I can keep up. Please wait a few minutes and try again.");
       }
@@ -67,7 +68,7 @@ export async function handleInbound(sender: AllowedSender, message: InboundMessa
 
     const button = message.buttonId?.match(BUTTON);
     if (button) {
-      return await settleAndRun(sender, button[1].toLowerCase() === "confirm" ? "yes" : "no", button[2]);
+      return await settleAndRun(actor, button[1].toLowerCase() === "confirm" ? "yes" : "no", button[2]);
     }
 
     const text = message.text?.trim();
@@ -78,95 +79,95 @@ export async function handleInbound(sender: AllowedSender, message: InboundMessa
 
     // Telegram's Start button sends "/start"; answer bot commands without an LLM call.
     if (/^\/(start|help)\b/i.test(text)) {
-      await reply(HELP_TEXT(sender.name));
+      await reply(HELP_TEXT(actor.name));
       return;
     }
 
     const kind = classifyText(text);
-    if (kind === "yes" || kind === "no") return await settleAndRun(sender, kind);
-    if (kind === "undo") return await proposeUndo(sender);
-    await interpretAndPropose(sender, message.id, text);
+    if (kind === "yes" || kind === "no") return await settleAndRun(actor, kind);
+    if (kind === "undo") return await proposeUndo(actor);
+    await interpretAndPropose(actor, message.id, text);
   } catch (error) {
     if (error instanceof UserFacingError) {
       await reply(error.message);
       return;
     }
-    logError("assistant.inbound_failed", error, { from: maskWaId(sender.waId) });
+    logError("assistant.inbound_failed", error, { from: maskWaId(actor.key) });
     await reply(GENERIC_ERROR).catch(() => {});
   }
 }
 
-async function sendConfirmation(sender: AllowedSender, payload: PendingPayload, text: string): Promise<void> {
-  const id = await createPendingAction(sender, payload, text);
-  await sendButtons(sender.waId, text, [
+async function sendConfirmation(actor: AssistantActor, payload: PendingPayload, text: string): Promise<void> {
+  const id = await createPendingAction(actor, payload, text);
+  await sendButtons(actor.key, text, [
     { id: `confirm:${id}`, title: "Yes" },
     { id: `cancel:${id}`, title: "No" },
   ]);
 }
 
-async function settleAndRun(sender: AllowedSender, decision: "yes" | "no", pendingId?: string): Promise<void> {
-  const outcome = await settlePendingAction(sender, decision, pendingId);
-  logEvent("assistant.pending_settled", { from: maskWaId(sender.waId), status: outcome.status });
+async function settleAndRun(actor: AssistantActor, decision: "yes" | "no", pendingId?: string): Promise<void> {
+  const outcome = await settlePendingAction(actor, decision, pendingId);
+  logEvent("assistant.pending_settled", { from: maskWaId(actor.key), status: outcome.status });
 
   switch (outcome.status) {
     case "none":
-      await sendText(sender.waId, "There's nothing waiting for a yes or no right now.");
+      await sendText(actor.key, "There's nothing waiting for a yes or no right now.");
       return;
     case "expired":
-      await sendText(sender.waId, "That request expired after 30 minutes. Please send it again.");
+      await sendText(actor.key, "That request expired after 30 minutes. Please send it again.");
       return;
     case "already_handled":
-      await sendText(sender.waId, "That one's already been dealt with.");
+      await sendText(actor.key, "That one's already been dealt with.");
       return;
     case "cancelled":
-      await sendText(sender.waId, "OK, I've left everything as it was.");
+      await sendText(actor.key, "OK, I've left everything as it was.");
       return;
     case "confirmed":
       break;
   }
 
   const { payload } = outcome;
-  const ctx = await contextForSender(sender);
+  const ctx = await contextForSender(actor);
   if (payload.kind === "undo") {
     if (!(await claimUndo(payload.batchId))) {
-      await sendText(sender.waId, "That's already been undone.");
+      await sendText(actor.key, "That's already been undone.");
       return;
     }
     try {
-      await executeBatch(sender, ctx, payload.ops, payload.summaries, { isUndo: true });
+      await executeBatch(actor, ctx, payload.ops, payload.summaries, { isUndo: true });
     } catch (error) {
       await releaseUndo(payload.batchId);
       throw error;
     }
-    await sendText(sender.waId, "Undone ✅");
+    await sendText(actor.key, "Undone ✅");
     return;
   }
 
-  await executeBatch(sender, ctx, payload.ops, payload.summaries);
-  await sendText(sender.waId, `Done ✅\n${payload.summaries.join("\n")}`);
+  await executeBatch(actor, ctx, payload.ops, payload.summaries);
+  await sendText(actor.key, `Done ✅\n${payload.summaries.join("\n")}`);
 }
 
-async function proposeUndo(sender: AllowedSender): Promise<void> {
-  const target = await findUndoTarget(sender);
+async function proposeUndo(actor: AssistantActor): Promise<void> {
+  const target = await findUndoTarget(actor);
   if (!target || target.ops.length === 0) {
-    await sendText(sender.waId, "There's nothing recent for me to undo.");
+    await sendText(actor.key, "There's nothing recent for me to undo.");
     return;
   }
   const payload: PendingPayload = { kind: "undo", ...target };
   const description = target.summaries.join("; ");
 
   if (needsConfirmation(target.ops)) {
-    await sendConfirmation(sender, payload, `Undo your last change (${description})?`);
+    await sendConfirmation(actor, payload, `Undo your last change (${description})?`);
     return;
   }
   if (!(await claimUndo(target.batchId))) return;
   try {
-    await executeBatch(sender, await contextForSender(sender), target.ops, target.summaries, { isUndo: true });
+    await executeBatch(actor, await contextForSender(actor), target.ops, target.summaries, { isUndo: true });
   } catch (error) {
     await releaseUndo(target.batchId);
     throw error;
   }
-  await sendText(sender.waId, `Undone ✅ (${description})`);
+  await sendText(actor.key, `Undone ✅ (${description})`);
 }
 
 /** The last half hour of this conversation, so a reply to a clarifying question has context. */
@@ -197,10 +198,10 @@ function formatShoppingList(items: { name: string; category: string }[]): string
   ].join("\n");
 }
 
-async function interpretAndPropose(sender: AllowedSender, messageId: string, text: string): Promise<void> {
-  const reply = (t: string) => sendText(sender.waId, t);
-  const context = await loadAssistantContext(sender);
-  const interpretation = await interpretMessage(context, await recentHistory(sender.waId, messageId), text);
+async function interpretAndPropose(actor: AssistantActor, messageId: string, text: string): Promise<void> {
+  const reply = (t: string) => sendText(actor.key, t);
+  const context = await loadAssistantContext(actor);
+  const interpretation = await interpretMessage(context, await recentHistory(actor.key, messageId), text);
 
   if (interpretation.kind === "refused") {
     await reply("Sorry, I can't help with that.");
@@ -212,7 +213,7 @@ async function interpretAndPropose(sender: AllowedSender, messageId: string, tex
   }
 
   const { calls } = interpretation;
-  logEvent("assistant.interpreted", { from: maskWaId(sender.waId), tools: calls.map((c) => c.name).join(",") });
+  logEvent("assistant.interpreted", { from: maskWaId(actor.key), tools: calls.map((c) => c.name).join(",") });
 
   // If the model is unsure about anything, ask; never act on part of an ambiguous message.
   const clarification = calls.find((c): c is Extract<ToolCall, { name: "ask_clarification" }> => c.name === "ask_clarification");
@@ -227,7 +228,7 @@ async function interpretAndPropose(sender: AllowedSender, messageId: string, tex
   }
 
   const mutating = calls.filter((c) => MUTATING_TOOLS.has(c.name));
-  if (mutating.length > MAX_CHANGES_PER_MESSAGE) {
+  if (mutating.length > maxChangesPerMessage(actor)) {
     await reply("That's a lot of changes at once. Please send them a few at a time.");
     return;
   }
@@ -236,7 +237,7 @@ async function interpretAndPropose(sender: AllowedSender, messageId: string, tex
   // events in one message means ask, not act on both (lib/assistant/ambiguity.ts).
   const ambiguity = ambiguousTargetsQuestion(calls, context.events, context.timezone, text);
   if (ambiguity) {
-    logEvent("assistant.ambiguous_targets", { from: maskWaId(sender.waId) });
+    logEvent("assistant.ambiguous_targets", { from: maskWaId(actor.key) });
     await reply(ambiguity);
     return;
   }
@@ -249,10 +250,10 @@ async function interpretAndPropose(sender: AllowedSender, messageId: string, tex
 
   const proposals: Proposal[] = [];
   const env = {
-    ctx: await contextForSender(sender),
+    ctx: await contextForSender(actor),
     timezone: context.timezone,
     now: context.now,
-    senderName: sender.name,
+    senderName: actor.name,
   };
   for (const call of mutating) {
     const resolution = await resolveToolCall(env, call); // UserFacingError -> reply, no changes
@@ -270,9 +271,9 @@ async function interpretAndPropose(sender: AllowedSender, messageId: string, tex
   if (messages.length) await reply(messages.join("\n\n"));
 
   if (needsConfirmation(ops)) {
-    await sendConfirmation(sender, { kind: "ops", ops, summaries }, confirmationText(summaries));
+    await sendConfirmation(actor, { kind: "ops", ops, summaries }, confirmationText(summaries));
     return;
   }
-  await executeBatch(sender, env.ctx, ops, summaries);
+  await executeBatch(actor, env.ctx, ops, summaries);
   await reply(`Done ✅\n${summaries.join("\n")}\n(Reply "undo" to reverse.)`);
 }

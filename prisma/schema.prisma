@@ -48,6 +48,9 @@ model FamilyGroup {
   photoAlbums                PhotoAlbum[]        @relation("FamilyPhotoAlbums")
   allowedSenders             AllowedSender[]
   announcements              Announcement[]
+  packingRules               PackingRule[]
+  packingExtras              PackingExtra[]
+  assistantMemories          AssistantMemory[]
 }
 
 /// Pre-Better-Auth NextAuth user table (DesignSpec.md §6.1 migration step 2/3).
@@ -95,6 +98,9 @@ model FamilyMember {
   choreOccurrences    ChoreOccurrence[]
   routines            Routine[]
   routineOccurrences  RoutineOccurrence[]
+  packingRuleMembers  PackingRuleMember[]
+  packingExtras       PackingExtra[]
+  assistantMemories   AssistantMemory[]
 
   @@unique([familyGroupId, name], name: "familyGroupId_name")
   @@index([familyGroupId])
@@ -105,12 +111,19 @@ model Todo {
   text         String
   completed    Boolean      @default(false)
   priority     Boolean      @default(false)
+  /// Date-only deadline (docs/ASSISTANT_WEB.md §5.4), stored at UTC midnight like
+  /// SpecialOccasion.originalDate. Null = no deadline.
+  dueDate      DateTime?
+  /// Shared to-dos (docs/ASSISTANT_WEB.md §5.4): one row per parent with the same uuid here;
+  /// completing one completes the whole group. Null = an ordinary single-owner to-do.
+  shareGroupId String?
   createdAt    DateTime     @default(now())
   updatedAt    DateTime     @updatedAt
   userId       Int
   familyMember FamilyMember @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+  @@index([shareGroupId])
 }
 
 model User {
@@ -257,7 +270,7 @@ model CalendarEvent {
   /// Start instants (UTC) of individual occurrences of a recurring series that were
   /// cancelled -- an RFC5545 EXDATE equivalent, honoured by lib/recurrence.ts#expandOccurrences.
   excludedStarts  DateTime[]         @default([])
-  /// Cached LLM "what to bring" line for reminders when no KitRule matches ("" = asked,
+  /// Cached LLM "what to bring" line for reminders when no PackingRule matches ("" = asked,
   /// nothing to bring) -- see lib/assistant/kit.ts.
   kitSuggestion   String?
   createdAt       DateTime           @default(now())
@@ -596,7 +609,9 @@ model WaMessage {
 /// A validated, fully-resolved set of changes awaiting the parent's Yes/No (CONFIRM_MODE).
 model PendingAction {
   id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  waId          String   @map("wa_id")
+  /// AssistantActor.key (lib/assistant/actor.ts): WhatsApp number, "tg:<id>" or "web:<userId>".
+  /// Column keeps its original wa_id name, so the rename needed no migration.
+  actorKey      String   @map("wa_id")
   familyGroupId Int      @map("family_group_id")
   summary       String
   action        Json
@@ -604,10 +619,13 @@ model PendingAction {
   expiresAt     DateTime @map("expires_at")
   createdAt     DateTime @default(now()) @map("created_at")
 
-  @@index([waId, status, createdAt])
+  @@index([actorKey, status, createdAt])
   @@map("pending_actions")
 }
 
+/// Superseded by the family-scoped PackingRule (docs/ASSISTANT_WEB.md D9/§5.4): the
+/// add_packing_and_memory migration copied every row into packing_rules for each family, and
+/// no code reads this table any more. Dropped in a follow-up migration once that's deployed.
 /// Deterministic "what to bring" lines, matched case-insensitively as a whole word/phrase
 /// against event titles. `leadMinutes` overrides the default lead reminder for events of
 /// this "type" (0 disables the lead reminder for them).
@@ -650,7 +668,8 @@ model Announcement {
 /// "undo"); `batchId` groups the operations confirmed together, which undo reverses as one.
 model ActionAudit {
   id            Int       @id @default(autoincrement())
-  waId          String?   @map("wa_id")
+  /// AssistantActor.key -- see PendingAction.actorKey.
+  actorKey      String?   @map("wa_id")
   familyGroupId Int?      @map("family_group_id")
   batchId       String?   @map("batch_id")
   tool          String
@@ -660,6 +679,126 @@ model ActionAudit {
   undoneAt      DateTime? @map("undone_at")
   at            DateTime  @default(now())
 
-  @@index([waId, at])
+  @@index([actorKey, at])
   @@map("action_audit")
+}
+
+// ---------------------------------------------------------------------------------------
+// Packing lists and assistant memory (docs/ASSISTANT_WEB.md §5).
+// ---------------------------------------------------------------------------------------
+
+enum PackingTrigger {
+  EVENT
+  WEEKDAYS
+}
+
+enum PackingItemKind {
+  BRING
+  WEAR
+  DO
+}
+
+enum AssistantSource {
+  MANUAL
+  ASSISTANT
+}
+
+/// A standing "what to pack" rule (docs/ASSISTANT_WEB.md §5.1). EVENT rules match calendar
+/// occurrences by keyword (same whole-word matching as the old kit_rules); WEEKDAYS rules apply
+/// on fixed weekdays (Date#getDay(), 0=Sunday) and are off while FamilyGroup.holidayMode is on
+/// unless activeDuringHoliday.
+model PackingRule {
+  id                  Int                 @id @default(autoincrement())
+  familyGroupId       Int                 @map("family_group_id")
+  familyGroup         FamilyGroup         @relation(fields: [familyGroupId], references: [id], onDelete: Cascade)
+  name                String // "Swimming", "School day"
+  trigger             PackingTrigger
+  matchKeywords       String[]            @map("match_keywords") // EVENT: defaults to [name]
+  daysOfWeek          Int[]               @map("days_of_week") // WEEKDAYS only
+  activeDuringHoliday Boolean             @default(false) @map("active_during_holiday")
+  reminderLeadMinutes Int?                @map("reminder_lead_minutes") // carried over from kit_rules.lead_minutes
+  active              Boolean             @default(true)
+  source              AssistantSource     @default(MANUAL)
+  createdByUserId     String?             @map("created_by_user_id")
+  createdAt           DateTime            @default(now()) @map("created_at")
+  updatedAt           DateTime            @updatedAt @map("updated_at")
+  items               PackingRuleItem[]
+  members             PackingRuleMember[]
+
+  @@unique([familyGroupId, name])
+  @@index([familyGroupId])
+  @@map("packing_rules")
+}
+
+model PackingRuleItem {
+  id     Int             @id @default(autoincrement())
+  ruleId Int             @map("rule_id")
+  rule   PackingRule     @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+  text   String // "Towel", "Swim kit under uniform"
+  kind   PackingItemKind
+  order  Int
+
+  @@index([ruleId])
+  @@map("packing_rule_items")
+}
+
+/// Who a rule is for. Empty = "whoever the matched event is for" (EVENT rules only);
+/// WEEKDAYS rules need at least one member (enforced in lib/packing.ts and the zod schema).
+model PackingRuleMember {
+  ruleId         Int          @map("rule_id")
+  rule           PackingRule  @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+  familyMemberId Int          @map("family_member_id")
+  familyMember   FamilyMember @relation(fields: [familyMemberId], references: [id], onDelete: Cascade)
+
+  @@id([ruleId, familyMemberId])
+  @@map("packing_rule_members")
+}
+
+/// A dated, one-off packing line ("£1 donation", "packed lunch for the trip"). `date` is the
+/// family-local calendar day, stored the same way ChoreOccurrence.date is. eventId links it to
+/// the event it came from, for display only; deleting the event doesn't delete the extra.
+model PackingExtra {
+  id              Int             @id @default(autoincrement())
+  familyGroupId   Int             @map("family_group_id")
+  familyGroup     FamilyGroup     @relation(fields: [familyGroupId], references: [id], onDelete: Cascade)
+  familyMemberId  Int             @map("family_member_id")
+  familyMember    FamilyMember    @relation(fields: [familyMemberId], references: [id], onDelete: Cascade)
+  date            DateTime
+  text            String
+  kind            PackingItemKind
+  eventId         Int?            @map("event_id")
+  source          AssistantSource @default(MANUAL)
+  createdByUserId String?         @map("created_by_user_id")
+  createdAt       DateTime        @default(now()) @map("created_at")
+
+  @@index([familyGroupId, date])
+  @@map("packing_extras")
+}
+
+enum MemoryCategory {
+  PERSON
+  PLACE
+  PANTRY
+  PREFERENCE
+  GENERAL
+}
+
+/// Short household facts the assistant reads on every request (docs/ASSISTANT_WEB.md §7).
+/// Only ever created from a parent-applied proposal or the memory page -- never directly
+/// from model output or pasted text.
+model AssistantMemory {
+  id              Int             @id @default(autoincrement())
+  familyGroupId   Int             @map("family_group_id")
+  familyGroup     FamilyGroup     @relation(fields: [familyGroupId], references: [id], onDelete: Cascade)
+  familyMemberId  Int?            @map("family_member_id") // "about Sam", optional
+  familyMember    FamilyMember?   @relation(fields: [familyMemberId], references: [id], onDelete: SetNull)
+  category        MemoryCategory  @default(GENERAL)
+  text            String // ≤ 200 chars, enforced in zod
+  source          AssistantSource @default(MANUAL)
+  createdByUserId String?         @map("created_by_user_id")
+  createdAt       DateTime        @default(now()) @map("created_at")
+  updatedAt       DateTime        @updatedAt @map("updated_at")
+
+  @@index([familyGroupId])
+  @@map("assistant_memories")
 }

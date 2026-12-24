@@ -1,6 +1,7 @@
 import type { FamilyMember, Todo } from "@prisma/client";
 import type { FamilyContext } from "@/lib/authz";
 import { prisma } from "@/lib/prisma";
+import { listTodos } from "@/lib/todos";
 import { listChoreOccurrences, type ChoreOccurrenceDTO } from "@/lib/chores";
 import { listRoutineOccurrences, type RoutineOccurrenceDTO } from "@/lib/routines";
 import { listEventsInRange, type CalendarOccurrenceDTO } from "@/lib/calendar";
@@ -51,10 +52,7 @@ export async function getDashboardData(ctx: FamilyContext): Promise<DashboardDat
         where: { familyGroupId: ctx.familyGroupId },
         orderBy: [{ role: "asc" }, { createdAt: "asc" }],
       }),
-      prisma.todo.findMany({
-        where: { familyMember: { familyGroupId: ctx.familyGroupId } },
-        orderBy: { createdAt: "asc" },
-      }),
+      listTodos(ctx.familyGroupId),
       listChoreOccurrences(ctx),
       listRoutineOccurrences(ctx),
       listEventsInRange(ctx, start, end),

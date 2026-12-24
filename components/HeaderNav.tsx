@@ -13,6 +13,8 @@ const LINKS = [
   { href: "/occasions", label: "Occasions" },
   { href: "/photos", label: "Photos" },
   { href: "/todo", label: "To Do" },
+  { href: "/packing", label: "Packing" },
+  { href: "/assistant", label: "Assistant" },
   { href: "/wall", label: "Wall" },
   { href: "/family", label: "Family" },
   { href: "/settings", label: "Settings" },
@@ -24,6 +26,7 @@ export default function HeaderNav() {
   return (
     <nav className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
       {LINKS.map((link) => {
+        // "/assistant" stays highlighted on /assistant/memory, which it links to.
         const active = link.href === "/" ? pathname === "/" : pathname.startsWith(link.href);
         return (
           <Link

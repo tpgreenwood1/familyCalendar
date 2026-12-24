@@ -278,6 +278,8 @@ export const todoCreateSchema = z.object({
   text: trimmedString("text is required"),
   userId: z.number({ error: "userId is required" }).int({ message: "userId is required" }),
   priority: z.boolean().optional(),
+  // Date-only deadline (docs/ASSISTANT_WEB.md §5.4); null/omitted = no deadline.
+  dueDate: dateOnlySchema.nullable().optional(),
 });
 
 export const todoUpdateSchema = z
@@ -285,7 +287,99 @@ export const todoUpdateSchema = z
     text: trimmedString("text is required").optional(),
     completed: z.boolean().optional(),
     priority: z.boolean().optional(),
+    // null clears the deadline.
+    dueDate: dateOnlySchema.nullable().optional(),
   })
-  .refine((data) => data.text !== undefined || data.completed !== undefined || data.priority !== undefined, {
+  .refine((data) => Object.values(data).some((value) => value !== undefined), {
+    message: "no changes provided",
+  });
+
+// ---------------------------------------------------------------------------------------
+// Packing lists and assistant memory (docs/ASSISTANT_WEB.md §5-6). Length caps double as the
+// zod limits the assistant's tool inputs reuse, so model output and hand edits are held to
+// the same bounds.
+// ---------------------------------------------------------------------------------------
+
+export const packingItemKind = z.enum(["BRING", "WEAR", "DO"]);
+export const packingTrigger = z.enum(["EVENT", "WEEKDAYS"]);
+export const memoryCategory = z.enum(["PERSON", "PLACE", "PANTRY", "PREFERENCE", "GENERAL"]);
+
+function cappedString(message: string, max: number) {
+  return trimmedString(message).pipe(z.string().max(max, `must be at most ${max} characters`));
+}
+
+export const packingItemSchema = z.object({
+  text: cappedString("item text is required", 100),
+  kind: packingItemKind,
+});
+
+const packingDaysOfWeek = z
+  .array(z.number().int().min(0).max(6))
+  .max(7)
+  .transform((days) => Array.from(new Set(days)).sort((a, b) => a - b));
+
+/**
+ * Create and update share one shape: an update is a full replace of the rule, its items and
+ * its members (docs/ASSISTANT_WEB.md §5.1), like updateRoutine. EVENT rules with no keywords
+ * match on their name; WEEKDAYS rules need at least one member and one day.
+ */
+export const packingRuleSchema = z
+  .object({
+    name: cappedString("name is required", 60),
+    trigger: packingTrigger,
+    matchKeywords: z.array(cappedString("keyword is required", 60)).max(10).default([]),
+    daysOfWeek: packingDaysOfWeek.default([]),
+    activeDuringHoliday: z.boolean().default(false),
+    reminderLeadMinutes: z.number().int().min(0).max(24 * 60).nullable().default(null),
+    active: z.boolean().default(true),
+    memberIds: z
+      .array(z.number().int())
+      .max(20)
+      .default([])
+      .transform((ids) => Array.from(new Set(ids))),
+    items: z.array(packingItemSchema).min(1, "add at least one item").max(30),
+  })
+  .superRefine((data, issue) => {
+    if (data.trigger !== "WEEKDAYS") return;
+    if (data.memberIds.length === 0) {
+      issue.addIssue({ code: "custom", message: "choose who this is for", path: ["memberIds"] });
+    }
+    if (data.daysOfWeek.length === 0) {
+      issue.addIssue({ code: "custom", message: "select at least one day", path: ["daysOfWeek"] });
+    }
+  });
+
+export const packingExtraCreateSchema = z.object({
+  date: dateOnlySchema,
+  familyMemberIds: z
+    .array(z.number().int())
+    .min(1, "choose who this is for")
+    .max(20)
+    .transform((ids) => Array.from(new Set(ids))),
+  items: z.array(packingItemSchema).min(1, "add at least one item").max(20),
+  eventId: z.number().int().nullable().optional(),
+});
+
+/** `date` defaults to today in the family's timezone (resolved by the route). */
+export const packingListQuerySchema = z.object({ date: dateOnlySchema.optional() });
+
+export const packingPreviewQuerySchema = z.object({
+  date: dateOnlySchema.optional(),
+  mode: z.enum(["evening", "morning"]),
+});
+
+export const assistantMemoryCreateSchema = z.object({
+  text: cappedString("text is required", 200),
+  category: memoryCategory.default("GENERAL"),
+  familyMemberId: z.number().int().nullable().optional(),
+});
+
+export const assistantMemoryUpdateSchema = z
+  .object({
+    text: cappedString("text is required", 200).optional(),
+    category: memoryCategory.optional(),
+    familyMemberId: z.number().int().nullable().optional(),
+  })
+  .refine((data) => Object.values(data).some((value) => value !== undefined), {
     message: "no changes provided",
   });

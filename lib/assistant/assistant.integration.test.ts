@@ -37,6 +37,9 @@ const context: AssistantContext = {
     { eventId: 9, title: "Football", startAt: at("2026-12-26T10:00:00Z"), endAt: hourAfter("2026-12-26T10:00:00Z"), allDay: false, recurrence: "weekly", participants: ["Sam"] },
   ],
   shopping: [{ id: 50, name: "Eggs", category: "GROCERIES" }],
+  memories: [],
+  packingRules: [],
+  packing: [],
 };
 
 async function calls(text: string): Promise<ToolCall[]> {

@@ -238,6 +238,21 @@ none of its Google Photos/R2/idle-gallery design applies anymore.
   Telegram (`lib/telegram.ts`, `/api/telegram/webhook`, the one in use) and WhatsApp;
   `lib/messaging.ts` routes by sender id (`tg:<user id>` = Telegram, stored in the existing
   `wa_id` columns, no migration). The LLM is OpenAI (`lib/assistant/llm.ts`, `OPENAI_API_KEY`).
+- Web assistant, packing lists and assistant memory (extends the family assistant) — full
+  design, deviations and deploy order in `docs/ASSISTANT_WEB.md`. `/assistant` turns a pasted
+  email/booking/recipe or typed request into reviewable drafts; the review screen is the
+  confirmation (no `CONFIRM_MODE`), and `apply` re-parses and re-resolves the edited tool calls
+  server-side (no LLM) before the same audited `executeBatch` Telegram uses. All channels share
+  one `AssistantActor` (`lib/assistant/actor.ts`, `web:<userId>`/`tg:<id>`; the audit `waId`
+  field is now `actorKey`, same column) and the new tools (`add_todo`, `save_packing_rule`,
+  `add_packing_extras`, `remember`, `forget`, …). A pasted document alone can never trigger
+  destructive tools (`lib/assistant/web.ts#guardDocumentCalls`), and memories are only written
+  from an applied proposal or `/assistant/memory`. Packing lists (`lib/packing.ts`) are computed
+  on read from family-scoped `packing_rules` (which supersede the global `kit_rules`) plus
+  one-off `packing_extras`; `formatPackingMessage` is the plumbing for future scheduled
+  messages. `Todo` gained `dueDate` and `shareGroupId` (shared both-parent to-dos,
+  `lib/todos.ts`). Migration `20261224120000_add_packing_and_memory` must be applied before
+  this code is deployed.
 
 **Not built yet:** Adult-membership management (removing another adult from the family).
 Calendar has no calendar-integration sync (Google/Apple) and no per-occurrence recurrence

@@ -6,6 +6,7 @@ import type { RoutineOccurrenceDTO } from "@/lib/routines";
 import type { CalendarOccurrenceDTO } from "@/lib/calendar";
 import { getViewRange } from "@/lib/calendarViewRange";
 import { subscribeToFamilyEvents } from "@/lib/realtime";
+import { applyCompletion } from "@/lib/todoFormat";
 
 async function fetchTodos(): Promise<Todo[]> {
   const res = await fetch("/api/todos");
@@ -153,9 +154,8 @@ export function useDashboardQueries({
     },
     onMutate: async ({ id, completed }) => {
       const previous = queryClient.getQueryData<Todo[]>(["todos"]) ?? [];
-      queryClient.setQueryData<Todo[]>(["todos"], (prev = []) =>
-        prev.map((t) => (t.id === id ? { ...t, completed } : t))
-      );
+      // Shared to-dos flip together, as PATCH /api/todos/[id] does server-side.
+      queryClient.setQueryData<Todo[]>(["todos"], (prev = []) => applyCompletion(prev, id, completed));
       return { previous };
     },
     onSuccess: () => setError(null),
@@ -163,6 +163,7 @@ export function useDashboardQueries({
       if (context) queryClient.setQueryData(["todos"], context.previous);
       setError("Could not update to-do. Please try again.");
     },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["todos"] }),
   });
 
   return {
