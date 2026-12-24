@@ -4,10 +4,10 @@ import type { ToolCall } from "@/lib/assistant/tools";
 
 const at = (iso: string) => new Date(iso);
 const events = [
-  { eventId: 20, title: "Piano", startAt: at("2026-12-16T16:00:00Z"), allDay: false, recurrence: "none", participants: ["Sam"] },
-  { eventId: 21, title: "Piano", startAt: at("2026-12-18T17:00:00Z"), allDay: false, recurrence: "none", participants: ["Mia"] },
-  { eventId: 9, title: "Football", startAt: at("2026-12-19T10:00:00Z"), allDay: false, recurrence: "weekly", participants: ["Sam"] },
-  { eventId: 9, title: "Football", startAt: at("2026-12-26T10:00:00Z"), allDay: false, recurrence: "weekly", participants: ["Sam"] },
+  { eventId: 20, title: "Piano", startAt: at("2026-12-16T16:00:00Z"), endAt: at("2026-12-16T16:00:00Z"), allDay: false, recurrence: "none", participants: ["Sam"] },
+  { eventId: 21, title: "Piano", startAt: at("2026-12-18T17:00:00Z"), endAt: at("2026-12-18T17:00:00Z"), allDay: false, recurrence: "none", participants: ["Mia"] },
+  { eventId: 9, title: "Football", startAt: at("2026-12-19T10:00:00Z"), endAt: at("2026-12-19T10:00:00Z"), allDay: false, recurrence: "weekly", participants: ["Sam"] },
+  { eventId: 9, title: "Football", startAt: at("2026-12-26T10:00:00Z"), endAt: at("2026-12-26T10:00:00Z"), allDay: false, recurrence: "weekly", participants: ["Sam"] },
 ];
 const cancel = (id: number, date?: string): ToolCall => ({
   name: "cancel_event",

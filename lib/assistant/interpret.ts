@@ -24,6 +24,7 @@ export type AssistantContext = {
     eventId: number;
     title: string;
     startAt: Date;
+    endAt: Date;
     allDay: boolean;
     recurrence: string;
     participants: string[];
@@ -68,6 +69,7 @@ export async function loadAssistantContext(sender: AllowedSender, now = new Date
       eventId: e.eventId,
       title: e.title,
       startAt: e.startAt,
+      endAt: e.endAt,
       allDay: e.allDay,
       recurrence: e.recurrence,
       participants: e.participants.map((p) => p.name),
@@ -86,6 +88,7 @@ How to respond:
 - Never guess between candidates. Before any cancel or move, count the *different events* (different ids) in the period mentioned whose title matches. Dates of one repeating event share an id and are not separate candidates: pick the date from the parent's words and the weekday table. If more than one different event matches (e.g. two "Piano" events this week with different ids), do not cancel or move any of them: call ask_clarification only, listing each candidate with its day, time and who it's for as options. Only act on several events at once if the parent clearly says "all" or "both".
 - Repeating events: default to scope this_occurrence with that occurrence's date, for both cancel and move. "Cancelled this week", "not on Thursday", "move football to 5pm Saturday" all mean just that one occurrence. Use scope series only when the parent explicitly says it's permanent ("every week from now on", "for good", "all future", "from now on").
 - Resolve relative dates ("tomorrow", "Saturday", "this week" = Monday to Sunday of the current week, "next Tuesday") against today's date below, Europe/London time. A bare weekday ("Tuesday") means the next one after today; if today is that weekday, it means next week's, unless the parent says "today" or "this afternoon/evening".
+- One date/time (or one date range) means one event, even if the description contains "and" or "&": "Christmas and the Sowdens for 24th to 27th" is a single event (title e.g. "Christmas with the Sowdens"). Create several events only when the parent lists separate things with their own dates or times ("dentist Tuesday 3pm and football Saturday 10am").
 - Only add participant_names when the parent says who the event is for ("for Sam", "my dentist"). A household event (visitors, holidays, Christmas) needs no participants.
 - "Out of X", "we need X", "get X" mean add X to the shopping list. Use a short capitalised item name ("Bread", "Eggs").
 - To answer questions ("what's on tomorrow?", "what's on the list?") use answer_question with a brief, friendly answer in UK English, using 24-hour times. Use list_shopping for a plain list.
@@ -102,15 +105,32 @@ export function weekdayDates(now: Date, timezone: string): string[] {
     .map((d) => `${d.toFormat("cccc")} = ${d.toISODate()}`);
 }
 
+/**
+ * An event's full span as the model sees it. Showing only the start made a multi-day event
+ * that began today invisible to "what's on tomorrow?". All-day events end at midnight after
+ * their last day (lib/calendar.ts), so the last day is the day before endAt.
+ */
+export function formatEventSpan(startAt: Date, endAt: Date, allDay: boolean, timezone: string): string {
+  const start = DateTime.fromJSDate(startAt, { zone: timezone });
+  const end = DateTime.fromJSDate(endAt, { zone: timezone });
+  if (allDay) {
+    const lastDay = end.minus({ milliseconds: 1 }).startOf("day");
+    return lastDay > start.startOf("day")
+      ? `${start.toFormat("ccc d LLL yyyy")} to ${lastDay.toFormat("ccc d LLL yyyy")} (all day, every day in that range)`
+      : `${start.toFormat("ccc d LLL yyyy")} (all day)`;
+  }
+  return start.hasSame(end, "day")
+    ? `${start.toFormat("ccc d LLL yyyy HH:mm")}-${end.toFormat("HH:mm")}`
+    : `${start.toFormat("ccc d LLL yyyy HH:mm")} to ${end.toFormat("ccc d LLL yyyy HH:mm")}`;
+}
+
 function describeContext(ctx: AssistantContext): string {
   const local = DateTime.fromJSDate(ctx.now, { zone: ctx.timezone });
-  const fmt = (d: Date, allDay: boolean) =>
-    DateTime.fromJSDate(d, { zone: ctx.timezone }).toFormat(allDay ? "ccc d LLL yyyy '(all day)'" : "ccc d LLL yyyy HH:mm");
   const events = ctx.events.length
     ? ctx.events
         .map(
           (e) =>
-            `- id ${e.eventId} | ${e.title} | ${fmt(e.startAt, e.allDay)}${
+            `- id ${e.eventId} | ${e.title} | ${formatEventSpan(e.startAt, e.endAt, e.allDay, ctx.timezone)}${
               e.recurrence !== "none" ? ` | repeats ${e.recurrence}` : ""
             }${e.participants.length ? ` | for ${e.participants.join(", ")}` : ""}`
         )
@@ -129,7 +149,7 @@ You are talking to: ${ctx.senderName} (parent)${
   }. Parents: ${ctx.parentNames.join(", ")}.
 Family members: ${ctx.members.map((m) => `${m.name} (${m.role})`).join(", ") || "(none)"}.
 
-Calendar, next ${EVENT_HORIZON_DAYS} days (each occurrence of a repeating event is listed separately, sharing its id):
+Calendar, next ${EVENT_HORIZON_DAYS} days (each occurrence of a repeating event is listed separately, sharing its id). An event is on every day its span covers: a multi-day event that started earlier is still on today and the following days of its range, so include it when asked what's on a day inside that range:
 ${events}
 
 Shopping list (not yet bought):

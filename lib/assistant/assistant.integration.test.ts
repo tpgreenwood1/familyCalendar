@@ -11,6 +11,7 @@ import type { ToolCall } from "@/lib/assistant/tools";
 import { ambiguousTargetsQuestion } from "@/lib/assistant/ambiguity";
 
 const at = (iso: string) => new Date(iso);
+const hourAfter = (iso: string) => new Date(new Date(iso).getTime() + 60 * 60 * 1000);
 
 // Tue 15 Dec 2026, 09:00 London. "This week" = Mon 14 - Sun 20 Dec.
 const context: AssistantContext = {
@@ -26,12 +27,14 @@ const context: AssistantContext = {
     { name: "Mia", role: "child" },
   ],
   events: [
-    { eventId: 20, title: "Piano", startAt: at("2026-12-16T16:00:00Z"), allDay: false, recurrence: "none", participants: ["Sam"] },
-    { eventId: 7, title: "Swimming", startAt: at("2026-12-17T16:00:00Z"), allDay: false, recurrence: "weekly", participants: ["Sam"] },
-    { eventId: 21, title: "Piano", startAt: at("2026-12-18T17:00:00Z"), allDay: false, recurrence: "none", participants: ["Mia"] },
-    { eventId: 9, title: "Football", startAt: at("2026-12-19T10:00:00Z"), allDay: false, recurrence: "weekly", participants: ["Sam"] },
-    { eventId: 7, title: "Swimming", startAt: at("2026-12-24T16:00:00Z"), allDay: false, recurrence: "weekly", participants: ["Sam"] },
-    { eventId: 9, title: "Football", startAt: at("2026-12-26T10:00:00Z"), allDay: false, recurrence: "weekly", participants: ["Sam"] },
+    // Multi-day all-day visit that started today (Tue 15) and runs to Fri 18 inclusive.
+    { eventId: 30, title: "Grandparents visiting", startAt: at("2026-12-15T00:00:00Z"), endAt: at("2026-12-19T00:00:00Z"), allDay: true, recurrence: "none", participants: [] },
+    { eventId: 20, title: "Piano", startAt: at("2026-12-16T16:00:00Z"), endAt: hourAfter("2026-12-16T16:00:00Z"), allDay: false, recurrence: "none", participants: ["Sam"] },
+    { eventId: 7, title: "Swimming", startAt: at("2026-12-17T16:00:00Z"), endAt: hourAfter("2026-12-17T16:00:00Z"), allDay: false, recurrence: "weekly", participants: ["Sam"] },
+    { eventId: 21, title: "Piano", startAt: at("2026-12-18T17:00:00Z"), endAt: hourAfter("2026-12-18T17:00:00Z"), allDay: false, recurrence: "none", participants: ["Mia"] },
+    { eventId: 9, title: "Football", startAt: at("2026-12-19T10:00:00Z"), endAt: hourAfter("2026-12-19T10:00:00Z"), allDay: false, recurrence: "weekly", participants: ["Sam"] },
+    { eventId: 7, title: "Swimming", startAt: at("2026-12-24T16:00:00Z"), endAt: hourAfter("2026-12-24T16:00:00Z"), allDay: false, recurrence: "weekly", participants: ["Sam"] },
+    { eventId: 9, title: "Football", startAt: at("2026-12-26T10:00:00Z"), endAt: hourAfter("2026-12-26T10:00:00Z"), allDay: false, recurrence: "weekly", participants: ["Sam"] },
   ],
   shopping: [{ id: 50, name: "Eggs", category: "GROCERIES" }],
 };
@@ -92,7 +95,11 @@ describe.skipIf(!process.env.OPENAI_API_KEY)("assistant interpretation (live mod
   it("what's on tomorrow?", async () => {
     const c = await calls("what's on tomorrow?");
     expect(c.map((x) => x.name)).toEqual(["answer_question"]);
-    if (c[0].name === "answer_question") expect(c[0].input.answer).toMatch(/piano/i);
+    if (c[0].name === "answer_question") {
+      expect(c[0].input.answer).toMatch(/piano/i);
+      // A multi-day event that started today is still on tomorrow.
+      expect(c[0].input.answer).toMatch(/grandparents/i);
+    }
   });
 
   it("ambiguous cancel asks instead of guessing (model or code backstop)", async () => {
