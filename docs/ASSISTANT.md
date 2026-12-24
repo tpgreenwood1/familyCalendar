@@ -117,6 +117,29 @@ Single-occurrence changes to a repeating event are stored as follows:
   which assistant settings are present (never their values) and a scheduler heartbeat
   (`scheduler.stale` once no tick has landed for 20 minutes).
 
+## Inbound only (minimal setup)
+
+The reminder side is behind one switch, `REMINDERS_ENABLED` (off unless it is exactly
+`"true"`). With it off:
+
+- `POST /api/cron/tick` and `GET /api/cron/digest` return `{ ok: true, skipped: "reminders
+  disabled" }` without sending anything (the daily Vercel cron still fires, harmlessly).
+- `/wall` doesn't render `AnnouncementBanner` (no banner, speech or "enable announcements" button).
+- `/api/health` reports `remindersEnabled: false` and never flags the scheduler as stale.
+
+The inbound assistant (message in, LLM proposes events/shopping changes, Yes/No, undo) is
+unaffected, and it needs much less setup than the full feature:
+
+- **Needed:** the migration (step 1 below), the allowlist, `WA_PHONE_NUMBER_ID`, `WA_TOKEN`,
+  `WA_VERIFY_TOKEN`, `WA_APP_SECRET`, `ANTHROPIC_API_KEY`, `CONFIRM_MODE`, and the Meta
+  webhook (step 2, items 1-5).
+- **Not needed:** the message templates (step 2, item 6), the scheduler Worker (step 3),
+  `CRON_SECRET` (only for the cron routes, and for the detailed `/api/health` view), and kit rules.
+  Every bot message is a reply inside the 24-hour customer-service window the parent's own
+  message opens, so plain text and reply buttons work without approved templates.
+
+Turn reminders on later by setting `REMINDERS_ENABLED=true` and completing steps 2.6 and 3.
+
 ## Setup
 
 ### 1. Database and env

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { isAuthorizedCron } from "@/lib/secrets";
-import { LAST_TICK_KEY } from "@/lib/reminders";
+import { LAST_TICK_KEY, remindersEnabled } from "@/lib/reminders";
 
 export const dynamic = "force-dynamic";
 
@@ -33,10 +33,13 @@ export async function GET(request: Request) {
       anthropic: present("ANTHROPIC_API_KEY"),
       llmModel: process.env.LLM_MODEL || "claude-haiku-5-5 (default)",
       confirmMode: process.env.CONFIRM_MODE || "always (default)",
+      remindersEnabled: remindersEnabled(),
     };
     body.scheduler = {
       lastTickAt,
-      stale: !lastTickAt || Date.now() - new Date(lastTickAt).getTime() > TICK_STALE_MS,
+      // No scheduler is expected while reminders are switched off, so it can't be stale.
+      stale:
+        remindersEnabled() && (!lastTickAt || Date.now() - new Date(lastTickAt).getTime() > TICK_STALE_MS),
     };
   }
 

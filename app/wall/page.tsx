@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { getCurrentUser, getFamilyMembership } from "@/lib/authz";
 import { getDashboardData } from "@/lib/dashboardData";
 import WallDisplay from "@/components/WallDisplay";
+import { remindersEnabled } from "@/lib/reminders";
 
 export const dynamic = "force-dynamic";
 
@@ -40,6 +41,7 @@ export default async function WallPage() {
       initialSpecialOccasions={specialOccasions}
       initialScreensaverSettings={screensaverSettings}
       loadError={error}
+      remindersEnabled={remindersEnabled()}
     />
   );
 }

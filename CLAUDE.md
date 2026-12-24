@@ -232,7 +232,9 @@ none of its Google Photos/R2/idle-gallery design applies anymore.
   executed with an inverse stored per `action_audit` row for undo. `CalendarEvent` gained
   `cancelledAt` (soft cancel) and `excludedStarts` (per-occurrence cancel), honoured centrally by
   `listFamilyEventsInRange`/`expandOccurrences`. Next.js 14 has no `after()`, so
-  `lib/background.ts` uses `@vercel/functions`' `waitUntil`.
+  `lib/background.ts` uses `@vercel/functions`' `waitUntil`. The reminder side (cron routes +
+  wall `AnnouncementBanner`) is gated by `REMINDERS_ENABLED` (`lib/reminders.ts#remindersEnabled`,
+  off by default) so the inbound assistant can run alone.
 
 **Not built yet:** Adult-membership management (removing another adult from the family).
 Calendar has no calendar-integration sync (Google/Apple) and no per-occurrence recurrence

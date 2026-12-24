@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DateTime } from "luxon";
 import { Prisma } from "@prisma/client";
-import { runTick, isDigestDue, isEveningDue, isLeadDue, formatSpokenTime } from "@/lib/reminders";
+import { runTick, isDigestDue, isEveningDue, isLeadDue, formatSpokenTime, remindersEnabled } from "@/lib/reminders";
 
 // In-memory stand-ins for the tables the tick touches.
 const reminderLog = new Set<string>();
@@ -115,5 +115,17 @@ describe("reminder windows across BST/GMT", () => {
 
   it("speaks times naturally", () => {
     expect(formatSpokenTime(new Date("2026-07-01T15:30:00Z"), "Europe/London")).toBe("4:30pm");
+  });
+});
+
+describe("remindersEnabled", () => {
+  it("is off unless REMINDERS_ENABLED is exactly \"true\"", () => {
+    for (const value of [undefined, "", "false", "1", "TRUE", "yes"]) {
+      vi.stubEnv("REMINDERS_ENABLED", value as string);
+      expect(remindersEnabled()).toBe(false);
+    }
+    vi.stubEnv("REMINDERS_ENABLED", "true");
+    expect(remindersEnabled()).toBe(true);
+    vi.unstubAllEnvs();
   });
 });

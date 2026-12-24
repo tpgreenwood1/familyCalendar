@@ -245,6 +245,8 @@ announcement routes.
   (`x-cron-secret`).
 - `GET /api/cron/digest`: daily Vercel Cron safety net for the morning digest
   (`Authorization: Bearer $CRON_SECRET`).
+  Both cron routes are no-ops (`{ ok: true, skipped: "reminders disabled" }`) unless
+  `REMINDERS_ENABLED=true`.
 - `GET /api/announcements/due`, `POST /api/announcements/[id]/ack`: session required; the
   wall tablet's banner/speech feed.
 - `GET /api/health`: public DB status; config/scheduler detail with the cron secret.

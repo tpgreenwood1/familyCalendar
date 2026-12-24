@@ -21,6 +21,16 @@ export const EVENING_WINDOW = { start: 19 * 60 + 30, end: 22 * 60 }; // 19:30-22
 
 export const LAST_TICK_KEY = "assistant.last_tick_at";
 
+/**
+ * Master switch for the whole reminder side (scheduled WhatsApp digests/lead reminders and
+ * wall-tablet announcements). Off unless REMINDERS_ENABLED is exactly "true", so the
+ * inbound WhatsApp assistant can run on its own without templates or the scheduler Worker
+ * (docs/ASSISTANT.md "Inbound only (minimal setup)").
+ */
+export function remindersEnabled(): boolean {
+  return process.env.REMINDERS_ENABLED === "true";
+}
+
 export type ReminderKind = "digest_am" | "eve_before" | `lead_${number}`;
 
 export function defaultLeadMinutes(): number {

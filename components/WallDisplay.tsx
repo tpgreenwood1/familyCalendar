@@ -56,6 +56,7 @@ export default function WallDisplay({
   initialSpecialOccasions,
   initialScreensaverSettings,
   loadError,
+  remindersEnabled = false,
 }: {
   familyMembers: FamilyMember[];
   initialTodos: Todo[];
@@ -66,6 +67,8 @@ export default function WallDisplay({
   initialSpecialOccasions: SpecialOccasionDTO[];
   initialScreensaverSettings: ScreensaverSettingsDTO;
   loadError?: string;
+  /** Show the reminder banner/speech (REMINDERS_ENABLED, resolved server-side). */
+  remindersEnabled?: boolean;
 }) {
   const {
     todos,
@@ -142,7 +145,7 @@ export default function WallDisplay({
   return (
     <div className="fixed inset-0 flex flex-col overflow-hidden bg-gray-950 text-white">
       {/* Reminder banner + speech; sits above the photo screensaver (z-50). */}
-      <AnnouncementBanner />
+      {remindersEnabled && <AnnouncementBanner />}
       {/* Wall mode is designed for landscape; nudge the household to rotate otherwise. */}
       <div className="fixed inset-0 z-50 hidden flex-col items-center justify-center gap-4 bg-gray-950 text-center portrait:flex">
         <span className="text-6xl">↻</span>
