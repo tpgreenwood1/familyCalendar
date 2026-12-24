@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { resolveToolCall } from "@/lib/assistant/resolve";
 import { needsConfirmation, confirmationText } from "@/lib/assistant/confirm";
 import { classifyText } from "@/lib/assistant/inbound";
-import { parseToolCall, anthropicTools } from "@/lib/assistant/tools";
+import { parseToolCall, llmTools } from "@/lib/assistant/tools";
 import { UserFacingError, type Op } from "@/lib/assistant/ops";
 
 vi.mock("@/lib/whatsapp", () => ({ sendText: vi.fn(), sendButtons: vi.fn() }));
@@ -198,7 +198,7 @@ describe("tool validation", () => {
   });
 
   it("exposes no bulk or delete-everything tool", () => {
-    expect(anthropicTools.map((t) => t.name).sort()).toEqual([
+    expect(llmTools.map((t) => t.function.name).sort()).toEqual([
       "add_event",
       "add_shopping_items",
       "answer_question",

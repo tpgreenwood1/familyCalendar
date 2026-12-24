@@ -74,7 +74,8 @@ for 12 hours stop showing.
    process in the background (`maxDuration = 60`).
 3. Processing order (`lib/assistant/inbound.ts`): rate limit → Yes/No (button, or typed
    `yes`/`y`/`no`, which settle the sender's latest pending action) → `undo` → LLM.
-4. **LLM** (`interpret.ts`): `LLM_MODEL` (default `claude-haiku-5-5`), one call with tool use.
+4. **LLM** (`interpret.ts`, `llm.ts`): OpenAI Chat Completions with function tools, `LLM_MODEL`
+   (default `gpt-5.4-mini`; optional `LLM_REASONING_EFFORT`), one call per message.
    The system prompt carries today's London date and time, the parents' names, family
    members, the next 21 days of events (id, title, start, repeat, participants) and the
    shopping list. The parent's text is wrapped as untrusted `<message>` input, and the last
@@ -131,7 +132,7 @@ The inbound assistant (message in, LLM proposes events/shopping changes, Yes/No,
 unaffected, and it needs much less setup than the full feature:
 
 - **Needed:** the migration (step 1 below), the allowlist, `WA_PHONE_NUMBER_ID`, `WA_TOKEN`,
-  `WA_VERIFY_TOKEN`, `WA_APP_SECRET`, `ANTHROPIC_API_KEY`, `CONFIRM_MODE`, and the Meta
+  `WA_VERIFY_TOKEN`, `WA_APP_SECRET`, `OPENAI_API_KEY`, `CONFIRM_MODE`, and the Meta
   webhook (step 2, items 1-5).
 - **Not needed:** the message templates (step 2, item 6), the scheduler Worker (step 3),
   `CRON_SECRET` (only for the cron routes, and for the detailed `/api/health` view), and kit rules.
@@ -150,7 +151,7 @@ npx ts-node scripts/add-allowed-sender.ts 447700900456 Jo jo@example.com
 ```
 `wa_id` is the international number, digits only. The email must be that parent's login.
 Set the env vars from `.env.example` (section "Family assistant") locally and in Vercel:
-`WA_PHONE_NUMBER_ID`, `WA_TOKEN`, `WA_VERIFY_TOKEN`, `WA_APP_SECRET`, `ANTHROPIC_API_KEY`,
+`WA_PHONE_NUMBER_ID`, `WA_TOKEN`, `WA_VERIFY_TOKEN`, `WA_APP_SECRET`, `OPENAI_API_KEY`,
 `LLM_MODEL`, `CRON_SECRET`, `CONFIRM_MODE` (plus the optional tuning vars). Kit rules can be
 edited with `npx prisma studio` (table `kit_rules`) or SQL.
 
@@ -195,7 +196,7 @@ automatically.
 Automated (`npm test`): webhook parsing and signature checks; the step-2 evening preview
 (swimming kit line exactly once across two ticks, windows across BST/GMT); resolution of the
 step-4 phrases into ops and summaries; confirm modes; yes/no/undo parsing; and the absence of
-any bulk tool. Live model (`ANTHROPIC_API_KEY=... npm run test:assistant`, costs a few cents):
+any bulk tool. Live model (`OPENAI_API_KEY=... npm run test:assistant`, costs a few cents):
 the step-4 phrases, the ambiguous cancel and the prompt injection, against a fixed calendar.
 
 Manual, on the real number:

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { isAuthorizedCron } from "@/lib/secrets";
 import { LAST_TICK_KEY, remindersEnabled } from "@/lib/reminders";
+import { DEFAULT_LLM_MODEL } from "@/lib/assistant/llm";
 
 export const dynamic = "force-dynamic";
 
@@ -30,8 +31,8 @@ export async function GET(request: Request) {
     const present = (name: string) => !!process.env[name];
     body.config = {
       whatsapp: ["WA_PHONE_NUMBER_ID", "WA_TOKEN", "WA_VERIFY_TOKEN", "WA_APP_SECRET"].every(present),
-      anthropic: present("ANTHROPIC_API_KEY"),
-      llmModel: process.env.LLM_MODEL || "claude-haiku-5-5 (default)",
+      openai: present("OPENAI_API_KEY"),
+      llmModel: process.env.LLM_MODEL || `${DEFAULT_LLM_MODEL} (default)`,
       confirmMode: process.env.CONFIRM_MODE || "always (default)",
       remindersEnabled: remindersEnabled(),
     };

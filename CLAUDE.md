@@ -272,7 +272,7 @@ npm run build        # next build (Vercel prepends `npx prisma generate`)
 npm run lint         # next lint (eslint-config-next)
 npm test             # vitest run -- unit tests (lib/*.test.ts)
 npm run test:watch   # vitest, watch mode
-npm run test:assistant  # live-LLM eval for the WhatsApp assistant (needs ANTHROPIC_API_KEY)
+npm run test:assistant  # live-LLM eval for the WhatsApp assistant (needs OPENAI_API_KEY)
 npx prisma db seed   # runs prisma/seed.ts via ts-node (upserts app_label)
 ```
 
@@ -322,7 +322,7 @@ Local `.env` needs `DATABASE_URL`, `DIRECT_URL`, `BETTER_AUTH_SECRET`, `BETTER_A
 `.env.example`). The design spec lists many more vars for later-phase features (calendar
 integrations, etc.) — only add/require them when building the corresponding feature.
 
-The WhatsApp assistant/reminders need the `WA_*`, `ANTHROPIC_API_KEY`, `LLM_MODEL`, `CRON_SECRET`
+The WhatsApp assistant/reminders need the `WA_*`, `OPENAI_API_KEY`, `LLM_MODEL`, `CRON_SECRET`
 and `CONFIRM_MODE` vars — see `.env.example` and `docs/ASSISTANT.md`.
 
 `ALLOWED_SIGNUP_EMAILS` (comma-separated, case-insensitive) is a dev-phase safeguard, not a

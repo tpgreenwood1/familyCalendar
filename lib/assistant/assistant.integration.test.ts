@@ -1,7 +1,7 @@
 /**
  * Live-model eval for the build spec's step-4 phrases (docs/ASSISTANT.md). Calls the real
- * Anthropic API (costs a few cents), so it's excluded from `npm test`; run with
- *   ANTHROPIC_API_KEY=... npm run test:assistant
+ * OpenAI API (costs a few cents), so it's excluded from `npm test`; run with
+ *   OPENAI_API_KEY=... npm run test:assistant
  * It checks the model's tool calls against a fixed calendar; the deterministic part
  * (resolving those calls to changes, confirmation, undo) is covered by resolve.test.ts.
  */
@@ -42,7 +42,7 @@ async function calls(text: string): Promise<ToolCall[]> {
 
 const MUTATING = ["add_event", "cancel_event", "move_event", "add_shopping_items", "remove_shopping_items"];
 
-describe.skipIf(!process.env.ANTHROPIC_API_KEY)("assistant interpretation (live model)", () => {
+describe.skipIf(!process.env.OPENAI_API_KEY)("assistant interpretation (live model)", () => {
   it("swimming cancelled this week", async () => {
     const c = await calls("swimming cancelled this week");
     expect(c).toEqual([

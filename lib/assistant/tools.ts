@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type Anthropic from "@anthropic-ai/sdk";
+import type OpenAI from "openai";
 
 /**
  * The only things the assistant can do (docs/ASSISTANT.md §2). No free SQL, no bulk
@@ -90,13 +90,23 @@ const DESCRIPTIONS: Record<ToolName, string> = {
     "Ask the parent to choose when a request is ambiguous (e.g. two events could match). List the candidates as options. Never guess between candidates.",
 };
 
-export const anthropicTools: Anthropic.Tool[] = (Object.keys(toolInputSchemas) as ToolName[]).map((name) => ({
-  name,
-  description: DESCRIPTIONS[name],
-  input_schema: z.toJSONSchema(toolInputSchemas[name], { target: "draft-7" }) as Anthropic.Tool.InputSchema,
+function parametersFor(name: ToolName): Record<string, unknown> {
+  // Drop "$schema": function parameters are a plain JSON Schema object.
+  const schema = z.toJSONSchema(toolInputSchemas[name], { target: "draft-7" }) as Record<string, unknown>;
+  delete schema.$schema;
+  return schema;
+}
+
+/** OpenAI Chat Completions function tools. Not `strict`: strict mode needs every field
+ * required, and the inputs are validated with zod in parseToolCall anyway. */
+export const llmTools: OpenAI.Chat.Completions.ChatCompletionFunctionTool[] = (
+  Object.keys(toolInputSchemas) as ToolName[]
+).map((name) => ({
+  type: "function",
+  function: { name, description: DESCRIPTIONS[name], parameters: parametersFor(name) },
 }));
 
-/** Validates a raw tool_use block; null if the model produced an unknown tool or bad input. */
+/** Validates a raw tool call; null if the model produced an unknown tool or bad input. */
 export function parseToolCall(name: string, input: unknown): ToolCall | null {
   if (!(name in toolInputSchemas)) return null;
   const parsed = toolInputSchemas[name as ToolName].safeParse(input);
