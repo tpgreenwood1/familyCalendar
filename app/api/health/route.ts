@@ -31,6 +31,7 @@ export async function GET(request: Request) {
     const present = (name: string) => !!process.env[name];
     body.config = {
       whatsapp: ["WA_PHONE_NUMBER_ID", "WA_TOKEN", "WA_VERIFY_TOKEN", "WA_APP_SECRET"].every(present),
+      telegram: ["TELEGRAM_BOT_TOKEN", "TELEGRAM_WEBHOOK_SECRET"].every(present),
       openai: present("OPENAI_API_KEY"),
       llmModel: process.env.LLM_MODEL || `${DEFAULT_LLM_MODEL} (default)`,
       confirmMode: process.env.CONFIRM_MODE || "always (default)",

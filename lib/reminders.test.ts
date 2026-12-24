@@ -55,7 +55,7 @@ vi.mock("@/lib/calendar", () => ({
     [swimming].filter((e) => e.startAt < end && e.endAt > start),
 }));
 
-vi.mock("@/lib/whatsapp", () => ({ sendReminder: (...args: unknown[]) => sendReminder(...args) }));
+vi.mock("@/lib/messaging", () => ({ sendReminder: (...args: unknown[]) => sendReminder(...args) }));
 
 
 beforeEach(() => {

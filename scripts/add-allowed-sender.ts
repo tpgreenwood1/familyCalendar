@@ -3,8 +3,10 @@
  *
  *   npx ts-node scripts/add-allowed-sender.ts <wa_id> <name> <login email>
  *   e.g. npx ts-node scripts/add-allowed-sender.ts 447700900123 Tom tom@example.com
+ *        npx ts-node scripts/add-allowed-sender.ts tg:123456789 Tom tom@example.com
  *
- * <wa_id> is the international number, digits only (no +, spaces or leading 0). The login
+ * <wa_id> is a WhatsApp international number, digits only (no +, spaces or leading 0), or a
+ * Telegram id as "tg:<user id>" (the bot tells you yours when you press Start). The login
  * email ties the number to that parent's account and family. Runs outside Next.js, so it
  * uses its own PrismaClient and relative imports (see CLAUDE.md).
  */
@@ -16,7 +18,9 @@ async function main() {
     console.error("Usage: npx ts-node scripts/add-allowed-sender.ts <wa_id> <name> <login email>");
     process.exit(1);
   }
-  const waId = waIdArg.replace(/\D/g, "");
+  const telegram = /^tg:/i.test(waIdArg.trim());
+  const waId = telegram ? `tg:${waIdArg.replace(/\D/g, "")}` : waIdArg.replace(/\D/g, "");
+  if (waId.replace(/\D/g, "").length < 5) throw new Error(`That doesn't look like a valid id: ${waIdArg}`);
 
   const prisma = new PrismaClient();
   try {

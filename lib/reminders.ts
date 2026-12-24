@@ -3,7 +3,7 @@ import { Prisma, type AllowedSender, type KitRule } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { listFamilyEventsInRange, type CalendarOccurrence } from "@/lib/calendar";
 import { getKitLine, loadKitRules, matchKitRule } from "@/lib/assistant/kit";
-import { sendReminder } from "@/lib/whatsapp";
+import { sendReminder } from "@/lib/messaging";
 import { logError, logEvent, maskWaId } from "@/lib/log";
 
 /**

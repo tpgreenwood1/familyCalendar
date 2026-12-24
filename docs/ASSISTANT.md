@@ -118,6 +118,43 @@ Single-occurrence changes to a repeating event are stored as follows:
   which assistant settings are present (never their values) and a scheduler heartbeat
   (`scheduler.stale` once no tick has landed for 20 minutes).
 
+## Telegram (recommended channel)
+
+Telegram needs no app review, business verification, recipient list, templates or 24-hour
+window, so it is the quickest way to run the assistant. It shares everything past the
+webhook with WhatsApp: `lib/messaging.ts` sends to Telegram when the sender id starts with
+`tg:` and to WhatsApp otherwise, so `lib/assistant/*` and `lib/reminders.ts` are
+channel-agnostic.
+
+- **Webhook:** `POST /api/telegram/webhook` checks `X-Telegram-Bot-Api-Secret-Token`
+  against `TELEGRAM_WEBHOOK_SECRET` (401 if wrong, 500 if unset), then takes the same path as
+  the WhatsApp webhook: allowlist, dedupe (`wa_messages.id = "tg:<update_id>"`), 200, then
+  `handleInbound` in the background. Private chats only; group chats are ignored for now.
+- **Ids:** Telegram senders are stored as `tg:<user id>` in the existing `allowed_senders.wa_id`
+  and `wa_messages.wa_id` columns, so there's no migration. In a private chat the chat id equals
+  the user id, which is also where replies go.
+- **Buttons:** Yes/No are inline buttons with the same `confirm:<id>`/`cancel:<id>` data as
+  WhatsApp's. Tapping one answers the callback and removes the buttons (`acknowledgeButton`).
+- **Strangers:** messages from non-allowlisted users are dropped (`tg.in.ignored_not_allowlisted`).
+  The only reply they ever get is to `/start` or `/id`, which tells them their `tg:` id.
+- **`/start`, `/help`** from an allowlisted parent get a short usage message without an LLM call.
+
+### Telegram setup
+1. In Telegram, message **@BotFather**, send `/newbot`, choose a name and a username ending in
+   `bot`, and copy the token.
+2. Make a webhook secret (letters, digits, `_` or `-`):
+   `node -e "console.log(require('crypto').randomBytes(24).toString('hex'))"`.
+3. Set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_WEBHOOK_SECRET` in Vercel (Production) and redeploy.
+   Put the same two values in the local `.env`.
+4. Register the webhook: `npx ts-node scripts/telegram-set-webhook.ts https://<prod-domain>`.
+   It prints the bot's `t.me` link.
+5. Open the link and press **Start**. The bot replies with your id (`tg:…`). Allowlist it:
+   `npx ts-node scripts/add-allowed-sender.ts tg:123456789 Tom tom@example.com`.
+6. Press Start again (you'll get the usage message), then try "dentist next Tuesday 3pm".
+
+The production domain must not be behind Vercel Deployment Protection. If messages go
+unanswered, `getWebhookInfo` (printed by the script) shows Telegram's last delivery error.
+
 ## Inbound only (minimal setup)
 
 The reminder side is behind one switch, `REMINDERS_ENABLED` (off unless it is exactly

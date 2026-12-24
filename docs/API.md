@@ -239,6 +239,8 @@ endpoints. Not hand-written; see `docs/AUTH.md` for what's configured on the `au
 ### Family assistant routes
 See `docs/ASSISTANT.md` for behaviour and setup. None of these use a session except the two
 announcement routes.
+- `POST /api/telegram/webhook`: Telegram updates (`X-Telegram-Bot-Api-Secret-Token`, allowlist,
+  dedupe, 200 then background processing), registered by `scripts/telegram-set-webhook.ts`.
 - `GET/POST /api/whatsapp/webhook`: Meta verify handshake / signed inbound messages
   (`X-Hub-Signature-256`, allowlist, dedupe, 200 then background processing).
 - `POST /api/cron/tick`: reminder tick, every 5 min from the Cloudflare Worker

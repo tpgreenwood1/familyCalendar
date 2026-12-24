@@ -1,6 +1,6 @@
 import type { AllowedSender } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { sendButtons, sendText, type InboundMessage } from "@/lib/whatsapp";
+import { sendButtons, sendText, type InboundMessage } from "@/lib/messaging";
 import { logError, logEvent, maskWaId } from "@/lib/log";
 import { contextForSender } from "@/lib/assistant/senders";
 import { interpretMessage, loadAssistantContext, type ConversationTurn } from "@/lib/assistant/interpret";
@@ -28,6 +28,16 @@ import {
 const MAX_CHANGES_PER_MESSAGE = 5;
 const HISTORY_WINDOW_MS = 30 * 60 * 1000;
 const GENERIC_ERROR = "Sorry, I couldn't do that.";
+const HELP_TEXT = (name: string) =>
+  [
+    `Hi ${name}! Tell me about plans and I'll put them on the family calendar, e.g.:`,
+    "• dentist next Tuesday 3pm for Sam",
+    "• move football to 5pm Saturday",
+    "• swimming cancelled this week",
+    "• out of milk",
+    "• what's on tomorrow?",
+    "I'll always check with you before changing anything. Send \"undo\" to reverse the last change.",
+  ].join("\n");
 
 const YES = /^(yes|y|yep|yeah|yes please|ok|okay|confirm)[.!👍 ]*$/i;
 const NO = /^(no|n|nope|no thanks|cancel)[.! ]*$/i;
@@ -62,6 +72,12 @@ export async function handleInbound(sender: AllowedSender, message: InboundMessa
     const text = message.text?.trim();
     if (!text) {
       await reply("I can only read text messages for now.");
+      return;
+    }
+
+    // Telegram's Start button sends "/start"; answer bot commands without an LLM call.
+    if (/^\/(start|help)\b/i.test(text)) {
+      await reply(HELP_TEXT(sender.name));
       return;
     }
 

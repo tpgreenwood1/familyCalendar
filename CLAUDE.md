@@ -234,7 +234,10 @@ none of its Google Photos/R2/idle-gallery design applies anymore.
   `listFamilyEventsInRange`/`expandOccurrences`. Next.js 14 has no `after()`, so
   `lib/background.ts` uses `@vercel/functions`' `waitUntil`. The reminder side (cron routes +
   wall `AnnouncementBanner`) is gated by `REMINDERS_ENABLED` (`lib/reminders.ts#remindersEnabled`,
-  off by default) so the inbound assistant can run alone.
+  off by default) so the inbound assistant can run alone. Two inbound channels share it:
+  Telegram (`lib/telegram.ts`, `/api/telegram/webhook`, the one in use) and WhatsApp;
+  `lib/messaging.ts` routes by sender id (`tg:<user id>` = Telegram, stored in the existing
+  `wa_id` columns, no migration). The LLM is OpenAI (`lib/assistant/llm.ts`, `OPENAI_API_KEY`).
 
 **Not built yet:** Adult-membership management (removing another adult from the family).
 Calendar has no calendar-integration sync (Google/Apple) and no per-occurrence recurrence
