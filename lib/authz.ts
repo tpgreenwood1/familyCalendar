@@ -8,6 +8,10 @@ export type CurrentUser = { id: string; email: string; name: string };
 export type FamilyContext = {
   user: CurrentUser;
   familyGroupId: number;
+  /** Set by the assistant when a sender isn't linked to a login, so `user` is only a stand-in
+   * adult (lib/assistant/senders.ts). Anything that depends on *who is asking* -- gift ideas --
+   * must refuse rather than trust `user`. */
+  identityUnknown?: boolean;
 };
 
 /** For server components/pages: null means "not signed in" — distinct from "signed in but
@@ -58,7 +62,8 @@ export type Action =
   | "photoAlbum.manage"
   | "photo.manage"
   | "packing.manage"
-  | "assistantMemory.manage";
+  | "assistantMemory.manage"
+  | "gift.manage";
 
 export function can(context: FamilyContext, action: Action): boolean {
   switch (action) {
@@ -77,6 +82,7 @@ export function can(context: FamilyContext, action: Action): boolean {
     case "photo.manage":
     case "packing.manage":
     case "assistantMemory.manage":
+    case "gift.manage":
       return true;
   }
 }

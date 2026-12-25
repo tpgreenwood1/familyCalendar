@@ -682,6 +682,7 @@ describe("tool validation", () => {
   it("exposes no bulk or delete-everything tool", () => {
     expect(llmTools.map((t) => t.function.name).sort()).toEqual([
       "add_event",
+      "add_gift_ideas",
       "add_packing_extras",
       "add_shopping_items",
       "add_todo",
@@ -693,8 +694,11 @@ describe("tool validation", () => {
       "list_shopping",
       "move_event",
       "remember",
+      "remove_gift_idea",
       "remove_shopping_items",
+      "save_birthday",
       "save_packing_rule",
+      "update_gift_idea",
     ]);
     // Every id-taking tool names exactly one id: nothing takes a filter or "all".
     for (const tool of llmTools) {

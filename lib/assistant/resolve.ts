@@ -6,6 +6,9 @@ import { listFamilyEventsInRange } from "@/lib/calendar";
 import { buildRRule, expandOccurrences, parseRecurrencePreset } from "@/lib/recurrence";
 import { capitalize } from "@/lib/textFormat";
 import { loadPantry, matchPantry, normalizeItemName } from "@/lib/assistantMemory";
+import { listGifts, type GiftIdeaDTO, type GiftListsDTO, type GiftPersonDTO } from "@/lib/gifts";
+import { GIFT_OCCASION_LABEL, isBirthdayTitleFor, normaliseName } from "@/lib/giftRules";
+import { giftLink } from "@/lib/schemas";
 import { MUTATING_TOOLS, WEEKDAY_NAMES, type ToolCall, type ToolInput } from "@/lib/assistant/tools";
 import {
   formatDay,
@@ -783,6 +786,212 @@ async function resolveForget(env: ResolveEnv, input: ToolInput<"forget">): Promi
   };
 }
 
+// ---------------------------------------------------------------------------------------
+// Gifts (docs/GIFTS.md). Everything resolves against listGifts, which only returns what the
+// person asking may see -- so a hidden idea is simply "not found" and never a "duplicate".
+// ---------------------------------------------------------------------------------------
+
+export const GIFTS_UNLINKED =
+  "I can't use the gift lists here, because your chat isn't linked to your family calendar login. That link is how I keep surprises secret.";
+
+async function loadGifts(env: ResolveEnv): Promise<GiftListsDTO> {
+  if (env.ctx.identityUnknown) throw new UserFacingError(GIFTS_UNLINKED);
+  return listGifts(env.ctx);
+}
+
+/** An existing list by exact name, then "me"/the sender, then first name; else a new person
+ * outside the family. Two people sharing a first name is a question, never a guess. */
+function resolveGiftPerson(
+  env: ResolveEnv,
+  people: GiftPersonDTO[],
+  raw: string
+): { person: GiftPersonDTO } | { person: null; name: string } {
+  const name = tidy(raw.trim().replace(/^(my|our)\s+/i, ""));
+  const wanted = normaliseName(name);
+  const exact = people.find((p) => normaliseName(p.name) === wanted);
+  if (exact?.isViewer && /^my\s/i.test(raw.trim())) {
+    // "my dad" from the parent whose own card is called "Dad".
+    throw new UserFacingError(`${exact.name} is your own card here. What does the family call your ${wanted}, e.g. "Grandad"?`);
+  }
+  if (exact) return { person: exact };
+  if (["me", "myself", "i", normaliseName(env.senderName ?? "")].includes(wanted)) {
+    const self = people.find((p) => p.isViewer);
+    if (!self) throw new UserFacingError("I couldn't find your own card on the family list.");
+    return { person: self };
+  }
+  const partial = people.filter((p) => normaliseName(p.name).split(" ")[0] === wanted);
+  if (partial.length > 1) {
+    throw new UserFacingError(`Which ${name} do you mean: ${partial.map((p) => p.name).join(" or ")}?`);
+  }
+  return partial.length === 1 ? { person: partial[0] } : { person: null, name };
+}
+
+function resolveLink(raw: string | undefined): string | null {
+  const parsed = giftLink.safeParse(raw ?? null);
+  if (!parsed.success) throw new UserFacingError("That link doesn't look right. It should start with http:// or https://.");
+  return parsed.data;
+}
+
+const forOccasion = (o: "ANY" | "CHRISTMAS" | "BIRTHDAY") =>
+  o === "ANY" ? "for any time" : `for ${o === "BIRTHDAY" ? "their birthday" : GIFT_OCCASION_LABEL[o]}`;
+
+async function resolveAddGiftIdeas(env: ResolveEnv, input: ToolInput<"add_gift_ideas">): Promise<Resolution> {
+  const { people } = await loadGifts(env);
+  const found = resolveGiftPerson(env, people, input.person_name);
+  const occasion = (input.occasion ?? "any").toUpperCase() as "ANY" | "CHRISTMAS" | "BIRTHDAY";
+  const isPrivate = input.private ?? false;
+  const warnings: ResolveWarning[] = [];
+  const notes: string[] = [];
+
+  const open = new Set((found.person?.ideas ?? []).filter((i) => i.status !== "GIVEN").map((i) => normalizeItemName(i.text)));
+  const ideas = input.ideas
+    .map((i) => ({
+      text: tidy(i.text),
+      notes: i.notes?.trim() || null,
+      link: resolveLink(i.link),
+      price: i.price?.trim() || null,
+    }))
+    .filter((idea) => {
+      if (!open.has(normalizeItemName(idea.text))) return true;
+      if (env.mode !== "review") {
+        notes.push(`${idea.text} is already on the list for ${found.person!.name}.`);
+        return false;
+      }
+      warnings.push({ code: "duplicate", text: `${idea.text} is already on the list`, blocking: false });
+      return true;
+    });
+  if (ideas.length === 0) return { proposals: [], notes };
+
+  const who = found.person ? (found.person.isViewer ? `${found.person.name} (your own list)` : found.person.name) : `${found.name} (new person)`;
+  const listed = ideas.map((i) => (i.price ? `${i.text} (${i.price})` : i.text)).join(", ");
+  const secrecy = isPrivate
+    ? ", private to you"
+    : found.person?.hasLogin && !found.person.isViewer
+      ? `, hidden from ${found.person.name}`
+      : "";
+  return {
+    proposals: [
+      {
+        op: {
+          type: "add_gift_ideas",
+          target:
+            found.person === null
+              ? { name: found.name }
+              : found.person.familyMemberId !== null
+                ? { memberId: found.person.familyMemberId }
+                : { name: found.person.name },
+          ideas,
+          occasion,
+          isPrivate,
+        },
+        summary: `Gift idea${ideas.length > 1 ? "s" : ""} for ${who}: ${listed}${
+          occasion === "ANY" ? "" : `, for ${GIFT_OCCASION_LABEL[occasion]}`
+        }${secrecy}`,
+        warnings,
+      },
+    ],
+    notes,
+  };
+}
+
+async function loadGiftIdea(env: ResolveEnv, ideaId: number): Promise<{ idea: GiftIdeaDTO; label: string }> {
+  const { people } = await loadGifts(env);
+  for (const person of people) {
+    const idea = person.ideas.find((i) => i.id === ideaId);
+    if (idea) return { idea, label: `"${idea.text}" for ${person.name}` };
+  }
+  throw new UserFacingError("I couldn't find that gift idea.");
+}
+
+async function resolveUpdateGiftIdea(env: ResolveEnv, input: ToolInput<"update_gift_idea">): Promise<Resolution> {
+  const { idea, label } = await loadGiftIdea(env, input.idea_id);
+  const patch: Extract<Op, { type: "update_gift_idea" }>["patch"] = {};
+  const changes: string[] = [];
+
+  const status = input.status?.toUpperCase() as "IDEA" | "BOUGHT" | "GIVEN" | undefined;
+  if (status && status !== idea.status) {
+    if (!idea.canSetStatus) throw new UserFacingError("I can't mark gifts for you as bought or given.");
+    patch.status = status;
+    changes.push(status === "IDEA" ? "back to just an idea" : status.toLowerCase());
+  }
+  const occasion = input.occasion?.toUpperCase() as "ANY" | "CHRISTMAS" | "BIRTHDAY" | undefined;
+  if (occasion && occasion !== idea.occasion) {
+    patch.occasion = occasion;
+    changes.push(forOccasion(occasion));
+  }
+  if (input.text && tidy(input.text) !== idea.text) {
+    patch.text = tidy(input.text);
+    changes.push(`now "${patch.text}"`);
+  }
+  if (input.notes !== undefined && (input.notes.trim() || null) !== idea.notes) {
+    patch.notes = input.notes.trim() || null;
+    changes.push(patch.notes ? `notes: ${truncate(patch.notes, 80)}` : "no notes");
+  }
+  if (input.price !== undefined && (input.price.trim() || null) !== idea.price) {
+    patch.price = input.price.trim() || null;
+    changes.push(patch.price ? `price ${patch.price}` : "no price");
+  }
+  if (input.link !== undefined && resolveLink(input.link) !== idea.link) {
+    patch.link = resolveLink(input.link);
+    changes.push(patch.link ? "with a new link" : "no link");
+  }
+  if (input.private !== undefined && input.private !== idea.isPrivate) {
+    if (!idea.isMine) throw new UserFacingError("Only the person who added that gift idea can make it private.");
+    patch.isPrivate = input.private;
+    changes.push(input.private ? "private to you" : "shared with the family");
+  }
+  if (changes.length === 0) return { proposals: [], notes: [`The gift idea ${label} is already like that.`] };
+  if (Object.keys(patch).some((k) => k !== "status") && !idea.canEdit) {
+    throw new UserFacingError("Only the person who added that gift idea can change it.");
+  }
+  return {
+    proposals: [
+      {
+        op: { type: "update_gift_idea", ideaId: idea.id, patch },
+        summary: `Gift idea ${label}: ${changes.join(", ")}`,
+        warnings: [],
+      },
+    ],
+    notes: [],
+  };
+}
+
+async function resolveRemoveGiftIdea(env: ResolveEnv, input: ToolInput<"remove_gift_idea">): Promise<Resolution> {
+  const { idea, label } = await loadGiftIdea(env, input.idea_id);
+  if (!idea.canEdit) throw new UserFacingError("Only the person who added that gift idea can remove it.");
+  return {
+    proposals: [{ op: { type: "remove_gift_idea", ideaId: idea.id }, summary: `Remove the gift idea ${label}`, warnings: [] }],
+    notes: [],
+  };
+}
+
+async function resolveSaveBirthday(env: ResolveEnv, input: ToolInput<"save_birthday">): Promise<Resolution> {
+  const day = localDay(input.birth_date, env.timezone);
+  if (day > todayLocal(env)) throw new UserFacingError("What year were they born? That date is in the future.");
+  const lists = await loadGifts(env);
+  const found = resolveGiftPerson(env, lists.people, input.person_name);
+  const name = found.person ? found.person.name : found.name;
+  const existing =
+    found.person?.birthday ?? lists.birthdays.map((b) => ({ occasionId: b.id, title: b.title })).find((b) => isBirthdayTitleFor(b.title, name));
+  const when = day.toFormat("d LLLL yyyy");
+  return {
+    proposals: [
+      existing
+        ? {
+            op: { type: "change_birthday", occasionId: existing.occasionId, date: input.birth_date },
+            summary: `Change ${existing.title} to ${when}`,
+            warnings: [],
+          }
+        : {
+            op: { type: "add_birthday", title: `${name}'s Birthday`, date: input.birth_date },
+            summary: `Add ${name}'s Birthday (born ${when}) to special occasions`,
+            warnings: [],
+          },
+    ],
+    notes: [],
+  };
+}
+
 export async function resolveToolCall(env: ResolveEnv, call: ToolCall): Promise<Resolution> {
   switch (call.name) {
     case "add_event":
@@ -807,6 +1016,14 @@ export async function resolveToolCall(env: ResolveEnv, call: ToolCall): Promise<
       return resolveRemember(env, call.input);
     case "forget":
       return resolveForget(env, call.input);
+    case "add_gift_ideas":
+      return resolveAddGiftIdeas(env, call.input);
+    case "update_gift_idea":
+      return resolveUpdateGiftIdea(env, call.input);
+    case "remove_gift_idea":
+      return resolveRemoveGiftIdea(env, call.input);
+    case "save_birthday":
+      return resolveSaveBirthday(env, call.input);
     default:
       return { proposals: [], notes: [] };
   }
@@ -874,6 +1091,14 @@ function describeCall(call: ToolCall): string {
       return `Remember: ${call.input.text}`;
     case "forget":
       return `Forget household fact ${call.input.memory_id}`;
+    case "add_gift_ideas":
+      return `Gift ideas for ${call.input.person_name}: ${call.input.ideas.map((i) => i.text).join(", ")}`;
+    case "update_gift_idea":
+      return `Change gift idea ${call.input.idea_id}`;
+    case "remove_gift_idea":
+      return `Remove gift idea ${call.input.idea_id}`;
+    case "save_birthday":
+      return `Birthday for ${call.input.person_name}: ${call.input.birth_date}`;
     default:
       return call.name;
   }

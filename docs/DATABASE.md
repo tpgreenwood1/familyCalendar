@@ -182,6 +182,13 @@ Added by `20261224120000_add_packing_and_memory` (not yet applied to production)
 - The migration copies each `kit_rules` row into an `EVENT` packing rule (items as `BRING`) for
   every existing family.
 
+## Gift tables
+
+- `GiftPerson` (`gift_people`): a list for one roster member (`familyMemberId`, unique) or a named
+  outsider; `listed` and the optional `birthdayOccasionId` are explained in `docs/GIFTS.md`.
+- `GiftIdea` (`gift_ideas`): `addedByUserId` and `isPrivate` decide visibility, so reads must go
+  through `lib/gifts.ts`, not `prisma.giftIdea` directly.
+
 ## Family isolation
 
 There is no database-level tenant isolation (no RLS, no per-family schema) — every query that

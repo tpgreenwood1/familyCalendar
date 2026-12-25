@@ -43,7 +43,8 @@ export type DomainEventType =
   | "PACKING_EXTRA_DELETED"
   | "ASSISTANT_MEMORY_CREATED"
   | "ASSISTANT_MEMORY_UPDATED"
-  | "ASSISTANT_MEMORY_DELETED";
+  | "ASSISTANT_MEMORY_DELETED"
+  | "GIFTS_UPDATED";
 
 export type DomainEvent = {
   type: DomainEventType;

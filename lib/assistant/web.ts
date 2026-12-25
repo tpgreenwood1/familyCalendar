@@ -9,7 +9,7 @@ import { maxChangesPerMessage, type AssistantActor } from "@/lib/assistant/actor
 import { ambiguousTargetsQuestion } from "@/lib/assistant/ambiguity";
 import { claimUndo, executeBatch, findUndoBatch, releaseUndo, UNDO_LOOKBACK_MS } from "@/lib/assistant/confirm";
 import { interpretMessage, loadAssistantContext } from "@/lib/assistant/interpret";
-import { UserFacingError, type Op } from "@/lib/assistant/ops";
+import { GIFT_OPS, UserFacingError, type Op } from "@/lib/assistant/ops";
 import {
   hasBlockingWarning,
   previewToolCall,
@@ -96,6 +96,9 @@ export const DOCUMENT_GUARDED_TOOLS: ReadonlySet<ToolName> = new Set<ToolName>([
   "cancel_event",
   "move_event",
   "remove_shopping_items",
+  "update_gift_idea",
+  "remove_gift_idea",
+  "save_birthday",
 ]);
 
 /**
@@ -156,7 +159,7 @@ export async function interpretForWeb(
   });
   if (guarded.dropped.length) {
     result.replies.push(
-      "I ignored a request in the pasted text to cancel, move, remove or forget something. Pasted text can only add things; type it in the message box yourself if you do want that."
+      "I ignored a request in the pasted text to change, cancel, remove or forget something. Pasted text can only add things; type it in the message box yourself if you do want that."
     );
   }
 
@@ -302,9 +305,17 @@ export function channelOfKey(key: string): HistoryBatch["channel"] {
 
 /** The family's recent assistant changes across every channel, newest first, one entry per
  * batch. Undo batches and failed (rolled-back) batches are left out; an undone batch is
- * marked `undone` instead. */
+ * marked `undone` instead. Gift changes are left out unless the caller made them (on any
+ * channel): they may be a surprise for, or private from, the other parent. */
 export async function listRecentBatches(actor: AssistantActor, limit = 20): Promise<HistoryBatch[]> {
-  const rows = await prisma.actionAudit.findMany({
+  const ownSenders = actor.userId
+    ? await prisma.allowedSender.findMany({
+        where: { familyGroupId: actor.familyGroupId, userId: actor.userId },
+        select: { waId: true },
+      })
+    : [];
+  const ownKeys = new Set([actor.key, ...ownSenders.map((s) => s.waId), ...(actor.userId ? [`web:${actor.userId}`] : [])]);
+  const allRows = await prisma.actionAudit.findMany({
     where: {
       familyGroupId: actor.familyGroupId,
       batchId: { not: null },
@@ -314,6 +325,8 @@ export async function listRecentBatches(actor: AssistantActor, limit = 20): Prom
     take: 300,
     select: { id: true, batchId: true, actorKey: true, result: true, tool: true, undoneAt: true, at: true },
   });
+
+  const rows = allRows.filter((row) => !GIFT_OPS.has(row.tool) || ownKeys.has(row.actorKey ?? ""));
 
   type Group = { batchId: string; actorKey: string; rows: typeof rows; failed: boolean };
   const groups = new Map<string, Group>();

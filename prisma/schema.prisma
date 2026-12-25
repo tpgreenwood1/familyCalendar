@@ -51,6 +51,7 @@ model FamilyGroup {
   packingRules               PackingRule[]
   packingExtras              PackingExtra[]
   assistantMemories          AssistantMemory[]
+  giftPeople                 GiftPerson[]
 }
 
 /// Pre-Better-Auth NextAuth user table (DesignSpec.md §6.1 migration step 2/3).
@@ -101,6 +102,7 @@ model FamilyMember {
   packingRuleMembers  PackingRuleMember[]
   packingExtras       PackingExtra[]
   assistantMemories   AssistantMemory[]
+  giftPerson          GiftPerson?
 
   @@unique([familyGroupId, name], name: "familyGroupId_name")
   @@index([familyGroupId])
@@ -532,6 +534,7 @@ model SpecialOccasion {
   updatedAt     DateTime            @updatedAt
   familyGroupId Int
   familyGroup   FamilyGroup         @relation(fields: [familyGroupId], references: [id], onDelete: Cascade)
+  giftPeople    GiftPerson[]
 
   @@index([familyGroupId])
 }
@@ -801,4 +804,66 @@ model AssistantMemory {
 
   @@index([familyGroupId])
   @@map("assistant_memories")
+}
+
+enum GiftOccasion {
+  ANY
+  CHRISTMAS
+  BIRTHDAY
+}
+
+enum GiftStatus {
+  IDEA
+  BOUGHT
+  GIVEN
+}
+
+/// Someone we collect gift ideas for (docs/GIFTS.md): either a card on the family roster
+/// (familyMemberId set, name null -- the roster's name is used; the row is created lazily) or
+/// anyone else ("Grandad"), who has a name and no roster card.
+model GiftPerson {
+  id                 Int              @id @default(autoincrement())
+  familyGroupId      Int              @map("family_group_id")
+  familyGroup        FamilyGroup      @relation(fields: [familyGroupId], references: [id], onDelete: Cascade)
+  familyMemberId     Int?             @unique @map("family_member_id")
+  familyMember       FamilyMember?    @relation(fields: [familyMemberId], references: [id], onDelete: Cascade)
+  name               String?
+  /// False while the only thing known about them is private ideas: the person is then shown
+  /// only to whoever can see one of those ideas, so a private idea can't be guessed from a new
+  /// name appearing on the page (lib/gifts.ts#listGifts).
+  listed             Boolean          @default(true)
+  /// Explicit link to their birthday. When null, an occasion titled "<name>'s Birthday" is
+  /// used (lib/giftRules.ts#findBirthday).
+  birthdayOccasionId Int?             @map("birthday_occasion_id")
+  birthdayOccasion   SpecialOccasion? @relation(fields: [birthdayOccasionId], references: [id], onDelete: SetNull)
+  createdAt          DateTime         @default(now()) @map("created_at")
+  ideas              GiftIdea[]
+
+  @@unique([familyGroupId, name])
+  @@map("gift_people")
+}
+
+/// One gift idea. Who may see it is decided only by lib/giftRules.ts#canSeeIdea: never the
+/// person it's for (unless they added it), and only its author when isPrivate.
+model GiftIdea {
+  id            Int             @id @default(autoincrement())
+  personId      Int             @map("person_id")
+  person        GiftPerson      @relation(fields: [personId], references: [id], onDelete: Cascade)
+  text          String
+  notes         String?
+  link          String?
+  price         String? // free text: "£25", "about £10"
+  occasion      GiftOccasion    @default(ANY)
+  status        GiftStatus      @default(IDEA)
+  /// Calendar day it was marked given (UTC midnight, like SpecialOccasion.originalDate).
+  givenOn       DateTime?       @map("given_on")
+  isPrivate     Boolean         @default(false) @map("is_private")
+  /// The login that added it. Required: visibility depends on it.
+  addedByUserId String          @map("added_by_user_id")
+  source        AssistantSource @default(MANUAL)
+  createdAt     DateTime        @default(now()) @map("created_at")
+  updatedAt     DateTime        @updatedAt @map("updated_at")
+
+  @@index([personId])
+  @@map("gift_ideas")
 }

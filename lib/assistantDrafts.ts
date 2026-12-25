@@ -53,7 +53,7 @@ export function buildApplyRequest(drafts: { id: string; call: ToolCall }[]): {
   return { calls, draftIds };
 }
 
-export type DraftKind = "event" | "todo" | "shopping" | "packing" | "memory" | "destructive";
+export type DraftKind = "event" | "todo" | "shopping" | "packing" | "memory" | "gift" | "destructive";
 
 export const DESTRUCTIVE_TOOLS: ReadonlySet<ToolName> = new Set<ToolName>([
   "cancel_event",
@@ -61,6 +61,7 @@ export const DESTRUCTIVE_TOOLS: ReadonlySet<ToolName> = new Set<ToolName>([
   "remove_shopping_items",
   "delete_packing_rule",
   "forget",
+  "remove_gift_idea",
 ]);
 
 export function draftKind(call: ToolCall): DraftKind {
@@ -75,6 +76,10 @@ export function draftKind(call: ToolCall): DraftKind {
     case "save_packing_rule":
     case "add_packing_extras":
       return "packing";
+    case "add_gift_ideas":
+    case "update_gift_idea":
+    case "save_birthday":
+      return "gift";
     default:
       return "memory";
   }
@@ -92,6 +97,10 @@ const LINKS: Record<ToolName, { href: string; label: string } | null> = {
   add_packing_extras: { href: "/packing", label: "Packing" },
   remember: { href: "/assistant/memory", label: "Memory" },
   forget: { href: "/assistant/memory", label: "Memory" },
+  add_gift_ideas: { href: "/gifts", label: "Gifts" },
+  update_gift_idea: { href: "/gifts", label: "Gifts" },
+  remove_gift_idea: { href: "/gifts", label: "Gifts" },
+  save_birthday: { href: "/occasions", label: "Special occasions" },
   list_shopping: null,
   answer_question: null,
   ask_clarification: null,
@@ -121,4 +130,6 @@ export const ASSISTANT_TOUCHED_QUERY_KEYS: string[][] = [
   ["packing-rules"],
   ["assistant-memories"],
   ["assistant-history"],
+  ["gifts"],
+  ["special-occasions"],
 ];

@@ -36,6 +36,7 @@ const HELP_TEXT = (name: string) =>
     "• move football to 5pm Saturday",
     "• swimming cancelled this week",
     "• out of milk",
+    "• gift idea for grandad: bike gloves",
     "• what's on tomorrow?",
     "I'll always check with you before changing anything. Send \"undo\" to reverse the last change.",
   ].join("\n");

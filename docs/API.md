@@ -275,6 +275,17 @@ Thin wrappers over `lib/packing.ts`; writes publish `PACKING_*` domain events.
 - `GET /api/packing/preview?date=&mode=evening|morning`: `{ text }` from
   `formatPackingMessage`, the plumbing for the future scheduled messages.
 
+### Gift routes
+See `docs/GIFTS.md` for who can see what. Ideas and people the caller can't see are 404.
+- `GET /api/gifts`: `{ people[] (with birthday and visible ideas), christmas, birthdays[] }`.
+- `POST /api/gifts/ideas`: body `giftIdeaCreateSchema` (`personId`, `text`, `notes?`, `link?`
+  http(s) only, `price?`, `occasion?` `ANY|CHRISTMAS|BIRTHDAY`, `isPrivate?`).
+- `PATCH/DELETE /api/gifts/ideas/[id]`: `PATCH` takes any of the above plus `status`
+  `IDEA|BOUGHT|GIVEN`. 403 for changing someone else's wish, or your own list's status.
+- `POST /api/gifts/people`: body `{ name }`, for someone outside the family.
+- `PATCH/DELETE /api/gifts/people/[id]`: `{ name?, birthdayOccasionId? }` / remove them and the
+  ideas the caller can see. Family members can't be renamed or removed here.
+
 ### Web assistant routes
 See `docs/ASSISTANT_WEB.md` §8. Session required; the actor is `web:<userId>`. `maxDuration = 60`.
 Pasted documents and messages are never stored or logged.

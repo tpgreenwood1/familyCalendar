@@ -85,6 +85,11 @@ Built (2026-12-24) per `docs/ASSISTANT_WEB.md`; migration `20261224120000_add_pa
 - Next (not built): scheduled evening/morning packing + day-summary messages, a wall/dashboard
   packing tile, image/PDF input, then a migration dropping `kit_rules`.
 
+## Gift lists
+
+Built (2026-12-25), see `docs/GIFTS.md`; migration `20261226120000_add_gift_lists` must be applied
+before deploying. Next (not built): Telegram reminders before birthdays and Christmas.
+
 ## Explicitly out of scope (§29/§30)
 
 Not on this roadmap at all, by design: messaging, event invitations/attachments, notifications

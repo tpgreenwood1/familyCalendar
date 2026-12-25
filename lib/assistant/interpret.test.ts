@@ -65,6 +65,7 @@ describe("describeContext: household facts and packing (docs/ASSISTANT_WEB.md §
     members: [{ name: "Sam", role: "child" }],
     events: [],
     shopping: [],
+    gifts: null,
   };
 
   it("renders memories as flattened data under the fixed heading, plus rules and computed lists", () => {

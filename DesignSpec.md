@@ -1001,7 +1001,8 @@ Future (explicitly out of scope for V1):
 
 - reminders/notifications (push/email) ahead of an occasion
 - linking an occasion to a `FamilyMember` (e.g. to reuse their avatar/color)
-- gift ideas/tracking
+
+Gift ideas are now built separately: see `docs/GIFTS.md`.
 
 ---
 

@@ -383,3 +383,58 @@ export const assistantMemoryUpdateSchema = z
   .refine((data) => Object.values(data).some((value) => value !== undefined), {
     message: "no changes provided",
   });
+
+// Gift lists (docs/GIFTS.md).
+export const giftOccasion = z.enum(["ANY", "CHRISTMAS", "BIRTHDAY"], { message: "invalid occasion" });
+export const giftStatus = z.enum(["IDEA", "BOUGHT", "GIVEN"], { message: "invalid status" });
+
+const giftText = trimmedString("what's the idea?").pipe(z.string().max(200, "that idea is too long"));
+/** Optional free text: blank means "none". */
+const optionalGiftText = (max: number) =>
+  z
+    .string()
+    .max(max, `keep that under ${max} characters`)
+    .nullable()
+    .transform((s) => s?.trim() || null);
+/** http(s) only: it's rendered as a clickable href, so never javascript: or data:. */
+export const giftLink = z
+  .string()
+  .max(500, "that link is too long")
+  .nullable()
+  .transform((s) => s?.trim() || null)
+  .refine((s) => s === null || (/^https?:\/\//i.test(s) && URL.canParse(s)), {
+    message: "links must start with http:// or https://",
+  });
+
+export const giftPersonName = trimmedString("name is required").pipe(z.string().max(60, "that name is too long"));
+
+const giftIdeaFields = {
+  text: giftText,
+  notes: optionalGiftText(500),
+  link: giftLink,
+  price: optionalGiftText(30),
+  occasion: giftOccasion,
+  isPrivate: z.boolean(),
+};
+
+export const giftIdeaCreateSchema = z.object({
+  personId: z.number().int(),
+  text: giftIdeaFields.text,
+  notes: giftIdeaFields.notes.optional(),
+  link: giftIdeaFields.link.optional(),
+  price: giftIdeaFields.price.optional(),
+  occasion: giftIdeaFields.occasion.optional(),
+  isPrivate: giftIdeaFields.isPrivate.optional(),
+});
+
+export const giftIdeaUpdateSchema = z
+  .object({ ...giftIdeaFields, status: giftStatus })
+  .partial()
+  .refine((data) => Object.values(data).some((value) => value !== undefined), { message: "no changes provided" });
+
+export const giftPersonCreateSchema = z.object({ name: giftPersonName });
+
+export const giftPersonUpdateSchema = z
+  .object({ name: giftPersonName, birthdayOccasionId: z.number().int().nullable() })
+  .partial()
+  .refine((data) => Object.values(data).some((value) => value !== undefined), { message: "no changes provided" });

@@ -11,7 +11,17 @@ import { publishDomainEvent } from "@/lib/realtime";
 import { createPackingExtras, createPackingRule, deletePackingRule, updatePackingRule } from "@/lib/packing";
 import { createMemory, deleteMemory } from "@/lib/assistantMemory";
 import { dueDateFromInput } from "@/lib/todoFormat";
-import { packingRuleSchema } from "@/lib/schemas";
+import { giftLink, packingRuleSchema } from "@/lib/schemas";
+import {
+  addGiftIdeas,
+  deleteGiftIdea,
+  findVisibleIdea,
+  restoreGiftIdea,
+  snapshotIdea,
+  undoAddGiftIdeas,
+  updateGiftIdea,
+} from "@/lib/gifts";
+import { createSpecialOccasion, updateSpecialOccasion } from "@/lib/specialOccasions";
 
 /**
  * Concrete, fully-resolved operations (docs/ASSISTANT.md §2). A WhatsApp tool call is
@@ -52,6 +62,16 @@ const memorySnapshotSchema = z.object({
   memberId: z.number().int().nullable(),
   source: source.optional(),
 });
+
+const giftOccasion = z.enum(["ANY", "CHRISTMAS", "BIRTHDAY"]);
+const giftStatus = z.enum(["IDEA", "BOUGHT", "GIVEN"]);
+const giftTarget = z.union([z.object({ memberId: z.number().int() }), z.object({ name: z.string().min(1) })]);
+const giftDetails = {
+  text: z.string().min(1),
+  notes: z.string().nullable(),
+  link: giftLink,
+  price: z.string().nullable(),
+};
 
 export const opSchema = z.discriminatedUnion("type", [
   // Forward operations (from tool calls)
@@ -110,6 +130,24 @@ export const opSchema = z.discriminatedUnion("type", [
     memberId: z.number().int().nullable(),
   }),
   z.object({ type: z.literal("delete_memory"), memoryId: z.number().int(), missingOk: z.boolean().optional() }),
+  z.object({
+    type: z.literal("add_gift_ideas"),
+    target: giftTarget,
+    ideas: z.array(z.object(giftDetails)).min(1),
+    occasion: giftOccasion,
+    isPrivate: z.boolean(),
+  }),
+  /** Its inverse is the same op with the previous values (givenOn only ever set there). */
+  z.object({
+    type: z.literal("update_gift_idea"),
+    ideaId: z.number().int(),
+    patch: z
+      .object({ ...giftDetails, occasion: giftOccasion, status: giftStatus, isPrivate: z.boolean(), givenOn: dateOnly.nullable() })
+      .partial(),
+  }),
+  z.object({ type: z.literal("remove_gift_idea"), ideaId: z.number().int() }),
+  z.object({ type: z.literal("add_birthday"), title: z.string().min(1), date: dateOnly }),
+  z.object({ type: z.literal("change_birthday"), occasionId: z.number().int(), date: dateOnly }),
   // Inverse operations (only ever produced by executeOp, used by undo)
   z.object({ type: z.literal("delete_event"), eventId: z.number().int() }),
   z.object({ type: z.literal("restore_event"), eventId: z.number().int() }),
@@ -130,6 +168,25 @@ export const opSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("restore_packing_rule"), rule: packingRuleSnapshotSchema }),
   z.object({ type: z.literal("delete_packing_extras"), extraIds: z.array(z.number().int()).min(1) }),
   z.object({ type: z.literal("restore_memory"), memory: memorySnapshotSchema }),
+  z.object({
+    type: z.literal("undo_add_gift_ideas"),
+    ideaIds: z.array(z.number().int()).min(1),
+    createdPersonId: z.number().int().nullable(),
+  }),
+  z.object({
+    type: z.literal("restore_gift_idea"),
+    idea: z.object({
+      ...giftDetails,
+      target: giftTarget,
+      occasion: giftOccasion,
+      status: giftStatus,
+      givenOn: dateOnly.nullable(),
+      isPrivate: z.boolean(),
+      addedByUserId: z.string(),
+      source,
+    }),
+  }),
+  z.object({ type: z.literal("delete_birthday"), occasionId: z.number().int() }),
 ]);
 
 export type Op = z.infer<typeof opSchema>;
@@ -141,6 +198,18 @@ export const DESTRUCTIVE_OPS: ReadonlySet<Op["type"]> = new Set<Op["type"]>([
   "replace_packing_rule",
   "delete_packing_rule",
   "delete_memory",
+  "remove_gift_idea",
+  "change_birthday",
+]);
+
+/** Ops whose audit rows mention gift ideas: history shows them only to whoever made them
+ * (lib/assistant/web.ts#listRecentBatches), since they may be secret from the other parent. */
+export const GIFT_OPS: ReadonlySet<string> = new Set<Op["type"]>([
+  "add_gift_ideas",
+  "update_gift_idea",
+  "remove_gift_idea",
+  "undo_add_gift_ideas",
+  "restore_gift_idea",
 ]);
 
 /** An error whose message is safe and useful to send back to the parent. */
@@ -217,6 +286,11 @@ const RULE_ERRORS = (name: string) => ({
   404: "I couldn't find that packing rule any more.",
   400: "Someone on that packing rule isn't in the family any more.",
 });
+
+const GIFT_ERRORS = {
+  404: "I couldn't find that gift idea any more.",
+  403: "Only the person who added that gift idea can change it.",
+};
 
 /** Restore keeps only members still in the family (a removed child shouldn't block undo). */
 async function memberIdsStillInFamily(ctx: FamilyContext, ids: number[]): Promise<number[]> {
@@ -470,6 +544,89 @@ export async function executeOp(ctx: FamilyContext, op: Op): Promise<OpOutcome> 
         { source: op.memory.source ?? "ASSISTANT" }
       );
       return { result: { memoryId: memory.id }, inverse: [] };
+    }
+
+    case "add_gift_ideas": {
+      const { ideaIds, personId, personCreated } = await viaDomain(
+        () =>
+          addGiftIdeas(
+            ctx,
+            op.target,
+            op.ideas.map((idea) => ({ ...idea, occasion: op.occasion, isPrivate: op.isPrivate })),
+            { source: "ASSISTANT" }
+          ),
+        { 404: "That person isn't in the family any more." }
+      );
+      return {
+        result: { ideaIds },
+        inverse: [{ type: "undo_add_gift_ideas", ideaIds, createdPersonId: personCreated ? personId : null }],
+      };
+    }
+
+    case "update_gift_idea": {
+      const previous = await viaDomain(async () => {
+        const before = snapshotIdea(await findVisibleIdea(ctx, op.ideaId));
+        await updateGiftIdea(ctx, op.ideaId, op.patch);
+        return before;
+      }, GIFT_ERRORS);
+      // Put back only what this changed, so later edits to other fields survive an undo.
+      const inverse: Record<string, unknown> = {};
+      for (const key of Object.keys(op.patch) as (keyof typeof op.patch)[]) {
+        if (op.patch[key] !== undefined) inverse[key] = previous[key];
+      }
+      if (op.patch.status !== undefined) inverse.givenOn = previous.givenOn;
+      return {
+        result: { ideaId: op.ideaId },
+        inverse: [{ type: "update_gift_idea", ideaId: op.ideaId, patch: inverse }],
+      };
+    }
+
+    case "remove_gift_idea": {
+      const idea = await viaDomain(async () => {
+        const before = snapshotIdea(await findVisibleIdea(ctx, op.ideaId));
+        await deleteGiftIdea(ctx, op.ideaId);
+        return before;
+      }, GIFT_ERRORS);
+      return { result: { deleted: op.ideaId }, inverse: [{ type: "restore_gift_idea", idea }] };
+    }
+
+    case "undo_add_gift_ideas": {
+      await viaDomain(() => undoAddGiftIdeas(ctx, op.ideaIds, op.createdPersonId));
+      return { result: { deleted: op.ideaIds }, inverse: [] };
+    }
+
+    case "restore_gift_idea": {
+      const ideaId = await viaDomain(() => restoreGiftIdea(ctx, op.idea), {
+        404: "That person isn't in the family any more.",
+      });
+      return { result: { ideaId }, inverse: [] };
+    }
+
+    case "add_birthday": {
+      const occasion = await createSpecialOccasion(ctx, {
+        title: op.title,
+        type: "BIRTHDAY",
+        originalDate: dueDateFromInput(op.date)!,
+      });
+      return { result: { occasionId: occasion.id }, inverse: [{ type: "delete_birthday", occasionId: occasion.id }] };
+    }
+
+    case "change_birthday": {
+      const existing = await prisma.specialOccasion.findFirst({ where: { id: op.occasionId, familyGroupId } });
+      if (!existing) throw new UserFacingError("I couldn't find that birthday any more.");
+      await updateSpecialOccasion(ctx, existing.id, { originalDate: dueDateFromInput(op.date)! });
+      return {
+        result: { occasionId: existing.id },
+        inverse: [
+          { type: "change_birthday", occasionId: existing.id, date: existing.originalDate.toISOString().slice(0, 10) },
+        ],
+      };
+    }
+
+    case "delete_birthday": {
+      await prisma.specialOccasion.deleteMany({ where: { id: op.occasionId, familyGroupId } });
+      publishDomainEvent({ type: "SPECIAL_OCCASION_DELETED", familyGroupId });
+      return { result: { deleted: op.occasionId }, inverse: [] };
     }
 
     case "delete_todos": {

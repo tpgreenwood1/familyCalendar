@@ -10,6 +10,7 @@ export function getAllowedSender(waId: string): Promise<AllowedSender | null> {
  * The FamilyContext the assistant acts as for a sender, so it can reuse the same domain
  * functions (lib/calendar.ts, lib/shopping.ts) the web UI uses. CalendarEvent.createdBy
  * needs a real User: the sender's linked user if set, otherwise any adult in the family.
+ * That fallback is a stand-in, not who is asking: it's flagged as identityUnknown.
  * Takes an AllowedSender or an AssistantActor (lib/assistant/actor.ts) -- both carry these.
  */
 export async function contextForSender(
@@ -27,5 +28,9 @@ export async function contextForSender(
     throw new Error(`No family membership found for allowed sender in family ${sender.familyGroupId}`);
   }
   const { user } = membership;
-  return { user: { id: user.id, email: user.email, name: user.name }, familyGroupId: sender.familyGroupId };
+  return {
+    user: { id: user.id, email: user.email, name: user.name },
+    familyGroupId: sender.familyGroupId,
+    ...(sender.userId ? {} : { identityUnknown: true }),
+  };
 }

@@ -22,6 +22,7 @@ const ALL_ACTIONS: Action[] = [
   "photo.manage",
   "packing.manage",
   "assistantMemory.manage",
+  "gift.manage",
 ];
 
 const context: FamilyContext = {

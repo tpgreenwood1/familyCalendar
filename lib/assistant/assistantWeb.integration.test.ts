@@ -40,6 +40,7 @@ const base: AssistantContext = {
     { date: "2026-12-08", members: [] },
     { date: "2026-12-09", members: [] },
   ],
+  gifts: null,
 };
 
 /** Sam already swims on Wednesdays, with a "Swimming" rule and tomorrow's list computed from it. */

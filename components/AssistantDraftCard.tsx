@@ -23,8 +23,18 @@ const KIND_STYLE: Record<DraftKind, { icon: string; label: string; border: strin
   shopping: { icon: "🛒", label: "Shopping", border: "border-amber-500/40" },
   packing: { icon: "🎒", label: "Packing", border: "border-violet-500/40" },
   memory: { icon: "🧠", label: "Remember", border: "border-pink-500/40" },
+  gift: { icon: "🎁", label: "Gifts & birthdays", border: "border-rose-400/40" },
   destructive: { icon: "🗑", label: "Removes or changes existing data", border: "border-red-500/70" },
 };
+
+/** Calls that only name an existing row: there's nothing useful to edit before applying. */
+const NOT_EDITABLE: ReadonlySet<string> = new Set([
+  "remove_shopping_items",
+  "forget",
+  "delete_packing_rule",
+  "update_gift_idea",
+  "remove_gift_idea",
+]);
 
 export function isForcedOff(draft: ClientDraft): boolean {
   return !draft.edited && draft.warnings.some((w) => w.blocking);
@@ -48,7 +58,7 @@ export default function AssistantDraftCard({
   const style = KIND_STYLE[kind];
   const forcedOff = isForcedOff(draft);
   const checked = draft.selected && !forcedOff;
-  const editable = draft.call.name !== "remove_shopping_items" && draft.call.name !== "forget" && draft.call.name !== "delete_packing_rule";
+  const editable = !NOT_EDITABLE.has(draft.call.name);
   const recipe = draft.call.name === "add_shopping_items" ? draft.call.input.from_recipe : undefined;
   const shoppingName = draft.call.name === "add_shopping_items" ? draft.call.input.items[0]?.name : undefined;
 
@@ -153,6 +163,12 @@ function describeEdited(call: ToolCall): string {
       return `Packing for ${call.input.date}: ${call.input.items.map((i) => `${i.kind} ${i.text}`).join(", ")}`;
     case "remember":
       return `Remember: ${call.input.text}`;
+    case "add_gift_ideas":
+      return `Gift ideas for ${call.input.person_name}: ${call.input.ideas.map((i) => i.text).join(", ")}${
+        call.input.occasion && call.input.occasion !== "any" ? `, for ${call.input.occasion === "christmas" ? "Christmas" : "their birthday"}` : ""
+      }${call.input.private ? ", private to you" : ""}`;
+    case "save_birthday":
+      return `Birthday for ${call.input.person_name}: ${call.input.birth_date}`;
     case "cancel_event":
       return `Cancel event (${call.input.scope === "series" ? "every occurrence" : "this one"})`;
     case "move_event":
@@ -506,6 +522,49 @@ function DraftEditor({
         </>
       );
     }
+    case "add_gift_ideas": {
+      const i = call.input;
+      return (
+        <>
+          <Field label="Who it's for (a new name adds a new person)">
+            <TextInput value={i.person_name} maxLength={60} onChange={(v) => setInput({ person_name: v })} />
+          </Field>
+          <Field label="Ideas">
+            <ItemListEditor
+              items={i.ideas.map((idea) => idea.text)}
+              // Keep each kept idea's notes, link and price.
+              onChange={(texts) => setInput({ ideas: (texts ?? []).map((text) => i.ideas.find((idea) => idea.text === text) ?? { text }) })}
+            />
+          </Field>
+          <Field label="For">
+            <select
+              className={inputClass}
+              value={i.occasion ?? "any"}
+              onChange={(e) => setInput({ occasion: e.target.value === "any" ? undefined : e.target.value })}
+            >
+              <option value="any">Any time</option>
+              <option value="christmas">Christmas</option>
+              <option value="birthday">Birthday</option>
+            </select>
+          </Field>
+          <label className="flex items-center gap-2 text-sm text-gray-300">
+            <input type="checkbox" checked={!!i.private} onChange={(e) => setInput({ private: e.target.checked || undefined })} />
+            Private: only I can see it
+          </label>
+        </>
+      );
+    }
+    case "save_birthday":
+      return (
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Whose birthday">
+            <TextInput value={call.input.person_name} maxLength={60} onChange={(v) => setInput({ person_name: v })} />
+          </Field>
+          <Field label="Date of birth">
+            <TextInput type="date" value={call.input.birth_date} onChange={(v) => setInput({ birth_date: v })} />
+          </Field>
+        </div>
+      );
     case "cancel_event":
       return (
         <Field label="Cancel">

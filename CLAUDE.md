@@ -254,6 +254,13 @@ none of its Google Photos/R2/idle-gallery design applies anymore.
   `lib/todos.ts`). Migration `20261224120000_add_packing_and_memory` must be applied before
   this code is deployed.
 
+- Gift lists (`docs/GIFTS.md`) — `/gifts` plus assistant tools, for family members and anyone
+  else. `lib/giftRules.ts#canSeeIdea` is the single visibility rule (hidden from the person it's
+  for; `isPrivate` = author's login only), so never read `prisma.giftIdea` outside `lib/gifts.ts`
+  or show gifts on the dashboard/wall. An assistant sender with no linked login has only a
+  stand-in `ctx.user` (`FamilyContext.identityUnknown`); gift code refuses it. Migration
+  `20261226120000_add_gift_lists` must be applied before this code is deployed.
+
 **Not built yet:** Adult-membership management (removing another adult from the family).
 Calendar has no calendar-integration sync (Google/Apple) and no per-occurrence recurrence
 editing yet — both are explicitly future phases in the spec, not gaps in Phase 5. Routines

@@ -18,6 +18,7 @@ const TILES = [
   { href: "/packing", icon: "🎒", label: "Packing" },
   { href: "/assistant", icon: "✨", label: "Assistant" },
   { href: "/occasions", icon: "🎂", label: "Special Occasions" },
+  { href: "/gifts", icon: "🎁", label: "Gifts" },
   { href: "/photos", icon: "📷", label: "Photos" },
   { href: "/wall", icon: "🖥️", label: "Wall Display" },
   { href: "/family", icon: "👪", label: "Family" },

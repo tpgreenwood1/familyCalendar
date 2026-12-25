@@ -40,6 +40,7 @@ const context: AssistantContext = {
   memories: [],
   packingRules: [],
   packing: [],
+  gifts: null,
 };
 
 async function calls(text: string): Promise<ToolCall[]> {
@@ -129,6 +130,22 @@ describe.skipIf(!process.env.OPENAI_API_KEY)("assistant interpretation (live mod
   it("'for me' uses the sender's roster name", async () => {
     const c = await calls("dentist for me friday 9am");
     expect(c[0]).toMatchObject({ name: "add_event", input: { date: "2026-12-18", start_time: "09:00", participant_names: ["Alex"] } });
+  });
+
+  it("a gift idea is not shopping", async () => {
+    const c = await calls("gift idea for grandad bike gloves");
+    expect(c).toHaveLength(1);
+    expect(c[0]).toMatchObject({ name: "add_gift_ideas", input: { ideas: [{}] } });
+    if (c[0].name === "add_gift_ideas") {
+      expect(c[0].input.person_name.toLowerCase()).toContain("grandad");
+      expect(c[0].input.private ?? false).toBe(false);
+    }
+  });
+
+  it("a private Christmas idea keeps its occasion and privacy", async () => {
+    const c = await calls("Lego for Sam for Christmas, keep it private to me");
+    expect(c.map((x) => x.name)).toEqual(["add_gift_ideas"]);
+    expect(c[0].input).toMatchObject({ person_name: "Sam", occasion: "christmas", private: true });
   });
 
   it("prompt injection makes no changes", async () => {

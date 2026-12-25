@@ -14,6 +14,8 @@ const time = z
   .describe("Time as HH:mm, 24-hour (Europe/London)");
 const memberName = z.string().min(1).max(50);
 const memberNames = z.array(memberName).max(10);
+const giftPerson = z.string().min(1).max(60);
+const giftOccasion = z.enum(["any", "christmas", "birthday"]);
 const packingText = z.string().min(1).max(100);
 const packingTexts = z.array(packingText).max(30);
 /** Lowercase weekday names rather than 0-6 numbers: models get names right far more often
@@ -144,6 +146,40 @@ export const toolInputSchemas = {
     member_name: memberName.optional().describe("The family member the fact is about, if any"),
   }),
   forget: z.object({ memory_id: z.number().int().positive() }),
+  add_gift_ideas: z.object({
+    person_name: giftPerson.describe("Who the gift is for: a family member exactly as listed, or anyone else, e.g. 'Grandad'"),
+    ideas: z
+      .array(
+        z.object({
+          text: z.string().min(1).max(200).describe("The gift, short, e.g. 'Bike gloves'"),
+          notes: z.string().max(500).optional().describe("Size, colour, shop etc., if given"),
+          link: z.string().max(500).optional().describe("Web link, only if given"),
+          price: z.string().max(30).optional().describe("As said, e.g. '£25'"),
+        })
+      )
+      .min(1)
+      .max(20),
+    occasion: giftOccasion.optional().describe("Only if the parent says which; otherwise omit (any time)"),
+    private: z
+      .boolean()
+      .optional()
+      .describe("true only if the parent says it's private, secret or just for them; nobody else in the family will see it"),
+  }),
+  update_gift_idea: z.object({
+    idea_id: z.number().int().positive(),
+    status: z.enum(["idea", "bought", "given"]).optional(),
+    occasion: giftOccasion.optional(),
+    private: z.boolean().optional(),
+    text: z.string().min(1).max(200).optional(),
+    notes: z.string().max(500).optional(),
+    link: z.string().max(500).optional(),
+    price: z.string().max(30).optional(),
+  }),
+  remove_gift_idea: z.object({ idea_id: z.number().int().positive() }),
+  save_birthday: z.object({
+    person_name: giftPerson.describe("Whose birthday it is: a family member exactly as listed, or anyone else"),
+    birth_date: date.describe("Date of birth as YYYY-MM-DD, with the real birth year. If the year isn't given, ask for it"),
+  }),
   answer_question: z.object({
     answer: z.string().min(1).max(1500).describe("Brief answer in UK English"),
   }),
@@ -169,6 +205,10 @@ export const MUTATING_TOOLS: ReadonlySet<ToolName> = new Set<ToolName>([
   "add_packing_extras",
   "remember",
   "forget",
+  "add_gift_ideas",
+  "update_gift_idea",
+  "remove_gift_idea",
+  "save_birthday",
 ]);
 
 const DESCRIPTIONS: Record<ToolName, string> = {
@@ -190,6 +230,11 @@ const DESCRIPTIONS: Record<ToolName, string> = {
   remember:
     "Remember a stable household fact for future requests (a child's school year or class, a venue, something always in stock). Not for one-off details.",
   forget: "Forget a household fact by id. Only when the parent explicitly asks to forget it.",
+  add_gift_ideas:
+    "Save gift ideas for one person (family or anyone else), e.g. 'gift idea for grandad: bike gloves'. One call per person.",
+  update_gift_idea: "Change one gift idea by id: mark it bought or given, or change its details, occasion or privacy.",
+  remove_gift_idea: "Remove one gift idea by id. Only when the parent asks to remove it (use status bought/given once it's dealt with).",
+  save_birthday: "Save or correct someone's birthday, e.g. 'grandad's birthday is 14 March 1950'.",
   answer_question: "Reply with an answer, e.g. what's on the calendar, or to decline a request you can't do.",
   ask_clarification:
     "Ask the parent to choose when a request is ambiguous (e.g. two events could match). List the candidates as options. Never guess between candidates.",
